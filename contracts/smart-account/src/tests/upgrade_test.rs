@@ -2,7 +2,8 @@
 //!
 //! These tests use pre-built WASM binaries:
 //! - v1: from the v1.0.0 GitHub release (optimized)
-//! - v2: built from the current source code
+//! - v2: the v2.0.0 contract, built at 37de033
+//! - v2_1: the first build that accepts `MigrationData::None`
 
 extern crate alloc;
 extern crate std;
@@ -13,9 +14,10 @@ use soroban_sdk::{
     Address, Bytes, BytesN, Env, IntoVal, Symbol, Vec,
 };
 
-use crate::account::SmartAccount;
+use crate::account::{SmartAccount, SmartAccountClient};
 use crate::auth::proof::{SignatureProofs, SignerProof};
 use crate::error::Error;
+use crate::migration::MigrationData;
 use crate::tests::test_utils::{get_token_auth_context, Ed25519TestSigner, TestSignerTrait as _};
 use smart_account_interfaces::SignerRole;
 use upgradeable::SmartAccountUpgradeableMigratable;
@@ -53,6 +55,9 @@ mod v2 {
     use soroban_sdk::auth::Context;
     soroban_sdk::contractimport!(file = "testdata/smart_account_v2.wasm");
 }
+
+// `contractimport!` cannot load this build (WAL-14164).
+const V2_1_WASM: &[u8] = include_bytes!("../../testdata/smart_account_v2_1.wasm");
 
 // ============================================================================
 // Helper functions
@@ -130,6 +135,12 @@ fn deploy_v1_with_secp256r1_signer(
 fn upload_v2_wasm(env: &Env) -> BytesN<32> {
     env.deployer()
         .upload_contract_wasm(Bytes::from_slice(env, v2::WASM))
+}
+
+/// Upload v2_1 WASM and return its hash.
+fn upload_v2_1_wasm(env: &Env) -> BytesN<32> {
+    env.deployer()
+        .upload_contract_wasm(Bytes::from_slice(env, V2_1_WASM))
 }
 
 /// Creates a Context::Contract representing a call to `upgrade(new_wasm_hash)` on the
@@ -399,15 +410,50 @@ fn test_upgrade_allowed_again_after_migration_completes() {
 
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, v2_hash.clone());
-        // migrate() clears the flag via complete_migration; call it directly
-        // rather than running the v1→v2 data migration against v2-shaped storage.
-        upgradeable::complete_migration(&env);
+        <SmartAccount as SmartAccountUpgradeableMigratable>::migrate(&env, MigrationData::None);
     });
 
     // With no migration pending, a follow-up upgrade must be accepted
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, v2_hash.clone());
     });
+}
+
+// ============================================================================
+// Test: Upgrade of an account that is already at the current version
+// ============================================================================
+
+#[test]
+fn test_v2_account_can_migrate_and_upgrade_again_after_upgrade() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let pk = BytesN::from_array(&env, &generate_ed25519_keypair().verifying_key().to_bytes());
+    let admin = v2::Signer::Ed25519(v2::Ed25519Signer { public_key: pk }, v2::SignerRole::Admin);
+    let contract_id = env.register(v2::WASM, (vec![&env, admin], Vec::<Address>::new(&env)));
+    let v2_1_hash = upload_v2_1_wasm(&env);
+
+    // The v2.0.0 code runs this call and sets MIGRATING
+    v2::Client::new(&env, &contract_id).upgrade(&v2_1_hash);
+
+    let v2_1_client = SmartAccountClient::new(&env, &contract_id);
+    assert_eq!(v2_1_client.try_migrate(&MigrationData::None), Ok(Ok(())));
+    assert_eq!(v2_1_client.try_upgrade(&v2_1_hash), Ok(Ok(())));
+}
+
+#[test]
+fn test_v1_account_cannot_skip_data_migration_with_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (contract_id, _) = deploy_v1_with_ed25519_admin(&env);
+    v1::Client::new(&env, &contract_id).upgrade(&upload_v2_1_wasm(&env));
+
+    let v2_1_client = SmartAccountClient::new(&env, &contract_id);
+    assert_eq!(
+        v2_1_client.try_migrate(&MigrationData::None),
+        Err(Ok(Error::MigrationVersionMismatch.into()))
+    );
 }
 
 // ============================================================================
