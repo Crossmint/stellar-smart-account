@@ -371,5 +371,5 @@ fn wal_14163_large_reset_window_does_not_trap() {
 
     let outcome = add_agent(&env, &keys, &account, policies);
 
-    assert!(!matches!(outcome, Outcome::Trap(_)), "{:?}", outcome);
+    assert!(!matches!(outcome, Outcome::Trap(_)));
 }
