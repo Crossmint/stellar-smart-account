@@ -28,7 +28,6 @@ base64 = "0.22"
 ed25519-dalek = { version = "2" }
 stellar-strkey = { version = "0.0.13" }
 p256 = { version = "0.13", features = ["ecdsa"] }
-proptest = { version = "1.10", default-features = false, features = ["std"] }
 sha2 = "0.10"
 base64ct = "1.6"
 serde = { version = "1.0", features = ["derive"] }

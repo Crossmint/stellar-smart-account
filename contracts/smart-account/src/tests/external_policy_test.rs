@@ -30,9 +30,9 @@ struct MockConfig {
     on_revoke_mode: u32,
 }
 
-pub(crate) const MODE_ALLOW: u32 = 0;
-pub(crate) const MODE_REJECT: u32 = 1;
-pub(crate) const MODE_PANIC: u32 = 2;
+const MODE_ALLOW: u32 = 0;
+const MODE_REJECT: u32 = 1;
+const MODE_PANIC: u32 = 2;
 const MODE_REQUIRE_KEY: u32 = 3;
 
 const CFG_KEY: Symbol = symbol_short!("cfg");
