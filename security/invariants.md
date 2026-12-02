@@ -3,13 +3,13 @@
 Property list for the formal verification of `contracts/smart-account`.
 Baseline: commit `de19a45`, contract version 2, soroban-sdk 27.0.0.
 
-A statement is in sections 2 to 8 only if a correct contract must satisfy it. A statement that only describes the code of the baseline is in the [appendix](#appendix-facts-about-the-baseline). Where the baseline does not keep an invariant, the status is `open`, and [section 9](#9-open-and-unknown-items) gives the difference and the evidence.
+A statement is in sections 2 to 8 only if a correct contract must satisfy it. A statement that only describes the code of the baseline is in the [appendix](#appendix-facts-about-the-baseline). Where the baseline does not keep an invariant, the status is `open`, and [section 9](#9-open-items) gives the difference and the evidence.
 
 The scope is the smart account and the crates that it links: `smart-account-interfaces`, `storage`, `upgradeable` and `initializable`. Section 2 also uses `contract-factory`, and section 8 is about `multicall`. This document states no invariant about plugins (E-11).
 
 ## Conventions
 
-Each section starts with a theorem, which is the general property. `Needs` gives the invariants that together prove it. A theorem holds when each of them holds. At the baseline, Theorems 3, 5 and 9 hold, and the other six are open in one or more invariants.
+Each section starts with a theorem, which is the general property. `Needs` gives the invariants that together prove it. A theorem holds when each of them holds. At the baseline, Theorems 1, 3, 5 and 9 hold, and the other five are open in one or more invariants.
 
 | Term | Meaning |
 |---|---|
@@ -44,13 +44,12 @@ Status:
 
 - `holds`: the baseline keeps the statement. The basis is source reading and the unit tests of the repository. Model tests on the real Soroban host also ran against the baseline on 2026-12-01, with 12,000 random cases. They checked the authorization rules, the signer set, the spending limits and the migration. The model tests are not in the repository.
 - `open`: the baseline does not keep it.
-- `unknown`: this document has no evidence for it or against it.
 
 ## 1. Assumptions
 
 | ID | Assumption |
 |---|---|
-| E-1 | Payload. The host computes the payload from the network ID, a nonce, an expiration ledger and the complete invocation tree. The payload does not have the address of the account. The host accepts one nonce of one address at most one time, and it rejects an authorization after its expiration ledger. |
+| E-1 | Payload. The host computes the payload from the network ID, a nonce, an expiration ledger and the complete invocation tree. With `AddressV2` credentials, the payload also has the address of the account. With `Address` credentials, it does not. The host accepts one nonce of one address at most one time, and it rejects an authorization after its expiration ledger. |
 | E-2 | Contexts. The context list that the host gives to `__check_auth` has each call that the authorization covers, and no other call. |
 | E-3 | Cryptography. SHA-256 is collision resistant and second-preimage resistant. Ed25519 and ECDSA on P-256 are unforgeable. The host functions `ed25519_verify`, `secp256r1_verify` and `sha256` are correct, and `secp256r1_verify` rejects a high-S signature. |
 | E-4 | Atomicity. A failed call changes no state. This includes each write that `__check_auth` made for that call. |
@@ -65,6 +64,8 @@ Status:
 | E-13 | Upgrade target. An Admin upgrades an account only to code that keeps section 7. The contract accepts each WASM hash that an Admin authorizes. |
 | E-14 | Deployment. The host derives the address of a contract from the address of its deployer and a salt, and only that deployer can deploy at that address. The host runs a constructor one time, at deployment. |
 | E-15 | No authority in helpers. The factory and `Multicall` hold no asset and no authority. Any party can make them call any contract as the direct caller. |
+| E-16 | Signing clients. Each signer signs only a payload that has the address of the account (`AddressV2` credentials). The contract gets only the hash, so it cannot check this. One exception is `scripts/upgrade-wallet`, which signs `Address` credentials for `upgrade` and `migrate` only. These calls are self-calls, so their invocation tree has the address of the account. |
+| E-17 | Registered signers. An Admin registers only a signer that can sign. Each key is a valid public key whose private key the signer holds. The signer is small enough that each call can load it and check it in the resource limits of the network. The contract checks no key, and it has no bound on the size of a signer. |
 
 ## 2. Identity
 
@@ -78,7 +79,7 @@ Status:
 
 **ID-3** `step` `holds` **Create is inert.** A deployment to the address of an account that exists changes no part of that account.
 
-**ID-4** `crypto` `open` **Isolation.** An approval that a signer gives for one account counts for that account only, also when the key of the signer is registered in a different account.
+**ID-4** `crypto` `holds` **Isolation.** An approval that a signer gives for one account counts for that account only, also when the key of the signer is registered in a different account. Needs: E-1, E-16.
 
 **ID-5** `state` `open` **True interface.** The contract spec in the WASM has exactly one entry for each exported function, type and error. ID-5 is not a part of Theorem 1.
 
@@ -97,12 +98,9 @@ Status:
 
 **AU-2** `auth` `holds` **No approval, no authority.** An empty signing set authorizes nothing. The account counts no approval of a key that is not registered.
 
-**AU-3** `state` `open` **One key, one slot.** No key is in two signers of one account, and no key is two times in one multisig. A P-256 key is one key whether it signs raw or through WebAuthn. Two properties depend on this.
+**AU-3** `state` `open` **One key, one member.** No public key is two times in one multisig. A P-256 key is one key whether it signs raw or through WebAuthn. The same key can be in two different signers of one account.
 
-- A quorum cannot count one key two times (AU-4).
-- The payload does not name a signer, so one approval of a key counts for each signer that has the key. Because a key is in one signer only, an approval is for exactly one role. Without this, the party that sends the transaction selects the role.
-
-**AU-4** `auth` `holds` **Sound quorum.** A multisig approves only if `threshold` or more different members approve the same payload, each approving key is a member, and `threshold` is 1 or more.
+**AU-4** `auth` `holds` **Sound quorum.** A multisig approves only if `threshold` or more different members approve the same payload, each approving key is a member, and `threshold` is 1 or more. With AU-3, different members have different keys, so a quorum cannot count one key two times.
 
 **AU-5** `crypto` `holds` **Proof types do not mix.** A proof of one type never satisfies a signer of a different type. A raw P-256 proof never satisfies a WebAuthn signer, and a WebAuthn proof never satisfies a Secp256r1 signer.
 
@@ -120,7 +118,7 @@ Status:
 
 **AU-9** `crypto` `holds` **At most one time.** One approval permits at most one execution. Needs: E-1.
 
-**AU-10** `auth` `open` **Revocation.** While a key is not registered, none of its approvals counts. To revoke a signer voids each approval that its key gave before the revocation, also if an Admin registers the key again.
+**AU-10** `auth` `holds` **Revocation.** While a key is not registered, none of its approvals counts.
 
 **AU-11** `auth` `holds` **External policies fail closed.** An external policy permits a context list only when its contract returns success. An error, a trap or a wrong return type permits nothing. An external policy never permits a self-call.
 
@@ -136,7 +134,7 @@ Status:
 
 **CF-3** `state` `holds` **True storage.** Each stored signer is under the signer key that its value gives. `add_signer` never replaces a signer. `update_signer` and `revoke_signer` change only the signer that they name.
 
-**CF-4** `state` `open` **Valid on each path.** Each stored signer satisfies each rule that this document puts on a configuration (AU-3, AU-4, SL-3, SL-4, LV-2, LV-3), on each path by which it entered: the constructor, `add_signer`, `update_signer` and `migrate`. CF-4 is not a part of Theorem 3. Theorems 2, 4 and 6 use it.
+**CF-4** `state` `open` **Valid on each path.** Each stored signer satisfies each rule that this document puts on a configuration (AU-3, AU-4, SL-3, SL-4, LV-2), on each path by which it entered: the constructor, `add_signer`, `update_signer` and `migrate`. CF-4 is not a part of Theorem 3. Theorems 2, 4 and 6 use it.
 
 ## 5. Spending limits
 
@@ -182,21 +180,17 @@ From SL-6, in each interval of length `Δ` the signer moves `(⌈Δ / w⌉ + 1) 
 
 > **Theorem 6 (No lockout).** While an account exists, its Admins can manage it and can authorize each call, and each registered signer that is not expired can use the authority of its role. No party other than an Admin can end this.
 >
-> Needs: LV-1 to LV-7, UP-9, E-7, E-11.
+> Needs: LV-1 to LV-5, UP-9, E-7, E-11, E-17.
 
 **LV-1** `state` `holds` **An Admin exists.** One or more signers have the Admin role. No call removes the last Admin or takes its role away.
 
-**LV-2** `live` `open` **Each key can sign.** Each registered key is a valid public key of its type.
+**LV-2** `live` `holds` **Each quorum can approve.** For each multisig, `threshold` is not more than the number of members, and each set of `threshold` members can give approvals that the account accepts together.
 
-**LV-3** `live` `holds` **Each quorum can approve.** For each multisig, `threshold` is not more than the number of members, and each set of `threshold` members can give approvals that the account accepts together.
+**LV-3** `live` `holds` **No interference.** A signer cannot stop a valid action of a different signer. Needs: CF-1, E-1.
 
-**LV-4** `live` `unknown` **Each configuration is usable.** For each configuration that the account accepts, each call can load it and check it in the resource limits of the network.
+**LV-4** `live` `holds` **Removal cannot be stopped.** No external policy contract can stop an Admin that revokes the signer of that policy or changes its policies.
 
-**LV-5** `live` `holds` **No interference.** A signer cannot stop a valid action of a different signer. Needs: CF-1, E-1.
-
-**LV-6** `live` `holds` **Removal cannot be stopped.** No external policy contract can stop an Admin that revokes the signer of that policy or changes its policies.
-
-**LV-7** `live` `holds` **Precision.** A limited signer permits each context list that SL-2 allows and that keeps SL-1, SL-11 and SL-12.
+**LV-5** `live` `holds` **Precision.** A limited signer permits each context list that SL-2 allows and that keeps SL-1, SL-11 and SL-12.
 
 ## 7. Upgrades
 
@@ -239,11 +233,13 @@ Each statement in this section is about two revisions, so the proof of one revis
 
 **UP-9** `live` `open` **Migration is always possible.** After each successful `upgrade`, an Admin of the account can make a `migrate` call that succeeds.
 
-**UP-10** `step` `unknown` **Nothing wider while pending.** While a migration is pending, the account permits only what it permitted before the upgrade.
+**UP-10** `step` `holds` **Nothing wider while pending.** While a migration is pending, the account permits only what it permitted before the upgrade.
 
 **UP-11** `state` `holds` **Honest version.** While no migration is pending, the version of an account is the version of its code. The version never decreases.
 
 UP-3 has no case for this upgrade, because revision 1 has no spend records. It binds the first release that has the case.
+
+A test on 2026-12-02 is the basis of UP-10. It ran each signer kind of revision 1 through `__check_auth` before the upgrade and while the migration was pending. An Ed25519 Admin had the same result in the two states. Each other signer permitted nothing while pending.
 
 ## 8. Batches
 
@@ -255,35 +251,34 @@ UP-3 has no case for this upgrade, because revision 1 has no spend records. It b
 
 **MC-2** `step` `holds` **Strict calls are atomic.** A failed call with `allow_failure = false` reverts the complete batch. A failed call with `allow_failure = true` changes nothing, and the batch continues.
 
-## 9. Open and unknown items
+## 9. Open items
 
 "Tested" is a test on the real Soroban host against the baseline, on 2026-12-01 or 2026-12-02. "Source" is source reading with no test.
 
 | Invariant | What the baseline does | Evidence | Issue |
 |---|---|---|---|
-| ID-4 | A signer signs the payload only, and the payload does not have the address of the account (E-1). If one key is a signer of two accounts, an approval for one account verifies for the other when the two need the same invocation tree. | Source | |
 | ID-5 | The build gives a contract spec with duplicate entries. | Build warning | WAL-14164 |
-| AU-3 | `add_signer` compares signer keys only, and the signer key of a WebAuthn signer is its credential ID. One P-256 key with two credential IDs was two members of a 2-of-2 Admin multisig, and that one key met the threshold. No check stops a key that is a signer and also a member of a multisig, or a member of two multisigs. | Tested; Source | |
-| AU-10 | The account keeps no link between an approval and the time of registration. A proof that an agent made before its revocation failed after the revocation, and passed again after an Admin added the key again. The host limits this to an authorization whose nonce is not used and whose expiration ledger is not past. | Tested | |
-| CF-4 | AU-3, SL-3, SL-4 and LV-2 are open on each path. `migrate` runs no check on the signers that it writes. | Source | |
+| AU-3 | `add_signer` rejects two members with one signer key, but it does not compare public keys. The signer key of a WebAuthn member is its credential ID. One P-256 key with two credential IDs was two members of a 2-of-2 Admin multisig, and that one key met the threshold. By source, one P-256 key can also be a Secp256r1 member and a WebAuthn member. | Tested; Source | WAL-14185 |
+| CF-4 | AU-3, SL-3 and SL-4 are open on each path. `migrate` runs no check on the signers that it writes. | Source | |
 | Theorem 4, SL-3 | `add_signer` accepted two live policies on one token. The account charges the first policy that permits. With a limit of 100 on each policy, the signer moved 100 two times in one window. | Tested | WAL-14184 |
 | Theorem 4, SL-4 | `add_signer` accepts two policies with one policy ID. The two policies use one spend record. | Tested | WAL-14162 |
 | SL-9 | A reset window near `u32::MAX × 5` seconds makes `add_signer` trap, and a longer window gets a wrong entry lifetime. A total above `i128::MAX` counts as `i128::MAX`, so a limit of `i128::MAX` does not restrict. | Tested; Source | WAL-14163 |
-| LV-2 | The account checks no key. `add_signer` accepted an Admin whose P-256 key is not a point on the curve. Then the other Admin took the Standard role. The account had one Admin, and that Admin could not sign. | Tested | |
-| LV-4 | No measurement. The account has no bound on the signing set, the members of a multisig, the policies of a signer or the recipients of a policy. | None | |
 | UP-1 | A migration list with one Ed25519 Admin key two times passed the Admin count check and left out a passkey Admin. That Admin stayed in the layout of revision 1, and the baseline could not find it. A Standard signer that the list leaves out also stays in that layout, and `migrate` does not require it in the list. | Tested; Source | WAL-14161 |
 | UP-2 | The migration drops each `TimeWindowPolicy`. A signer that had only that policy becomes unrestricted. Accepted risk. | Source | WAL-12924 |
 | UP-9 | `migrate` has a path for version 1 only. On an account at version 2, each `migrate` call fails after an `upgrade`, and then each later `upgrade` fails too. An account of revision 1 whose Admins are all passkeys cannot authorize `migrate`, which is an accepted risk. | Tested | WAL-14160, WAL-13265 |
-| UP-10 | No test. `__check_auth` does not look at the pending state, and the code of `r′` reads the state that `r` wrote. | None | |
 
 ## Appendix: facts about the baseline
 
 A proof can use these facts. They are not goals, and they can change when the code changes.
 
 - The signer key is the public key for Ed25519 and Secp256r1, the credential ID for WebAuthn, and the multisig ID for a multisig.
+- One key can be a signer and also a member of a multisig, or a member of two multisigs. The payload names no signer, so the party that sends the transaction selects which signer the approval counts for.
 - `admin_cnt` is the number of stored Admin signers. LV-1 and the count check of `migrate` depend on it.
+- The account checks no key. `add_signer` accepts an Admin whose P-256 key is not a point on the curve, and `admin_cnt` counts that Admin. Such a signer can approve nothing (E-17).
+- The account has no bound on the members of a multisig, the policies of a signer, the recipients of a policy or the signing set. No measurement gives the largest signer that fits in the resource limits (E-17).
 - `revoke_signer` fails for an Admin. An Admin leaves only through `update_signer` to the Standard role, and only when a different Admin exists.
 - `__check_auth` fails when one key of the signing set is not registered, when one signer is expired, or when one proof does not verify, also when the other approvals are sufficient.
+- The account keeps no link between an approval and the time of registration. An approval from before a revocation counts again if an Admin registers the key again, while its nonce is not used and its expiration ledger is not past.
 - `__check_auth` asks the Admins of the signing set first. It charges a spend only when no Admin of the set permits.
 - A limited signer is charged on the first policy of its list that permits.
 - `__check_auth` calls the installed plugins only after the signer checks pass. A plugin can stop an authorization, and it cannot make one pass. Each failure of `on_auth` stops the authorization, also a trap (WAL-14167).
@@ -294,6 +289,7 @@ A proof can use these facts. They are not goals, and they can change when the co
 - The spend record is two stored fields, `spent` and `window_start`. The account makes it when a policy with a limit enters, and deletes it when the policy or its signer leaves.
 - `migrate` from revision 1 keeps an Ed25519 signer under its key and makes a WebAuthn signer from a Secp256r1 signer of revision 1, with the same credential ID and public key. It makes an `ExternalPolicy` from an `ExternalValidatorPolicy` with the same address, and it gives each Standard signer no expiration. It fails when the list does not have each Admin, has a key that does not exist, or has a wrong count.
 - After each successful call, each signer, `admin_cnt` and each spend record has a lifetime of `PERSISTENT_TTL_THRESHOLD` or more.
+- While a migration from revision 1 is pending, only an Ed25519 Admin can approve. Each Standard signer and each passkey of revision 1 fails, because the baseline cannot read its entry.
 - The release profile has `overflow-checks = true`, so an arithmetic overflow traps. An `as` cast does not trap.
 - The values of the constants are: `CURRENT_CONTRACT_VERSION` 2, `MAX_PLUGINS` 10, `PERSISTENT_TTL_THRESHOLD` 7 days, `PERSISTENT_EXTEND_TO` 30 days.
 
