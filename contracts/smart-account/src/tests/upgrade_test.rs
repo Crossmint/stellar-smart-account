@@ -3,6 +3,7 @@
 //! These tests use pre-built WASM binaries:
 //! - v1: from the v1.0.0 GitHub release (optimized)
 //! - v2: built from the source at #123
+//! - v3: built from the source that added `MigrationData::None`
 //!
 //! `v2::Client::migrate` runs the v2 fixture's code. Tests for this source's
 //! `migrate()` call it natively with `env.as_contract`.
@@ -58,6 +59,12 @@ mod v2 {
     #![allow(unused)]
     use soroban_sdk::auth::Context;
     soroban_sdk::contractimport!(file = "testdata/smart_account_v2.wasm");
+}
+
+// Import v3 WASM — generates v3::WASM, v3::Client, and v3-era types
+mod v3 {
+    #![allow(unused)]
+    soroban_sdk::contractimport!(file = "testdata/smart_account_v3.wasm");
 }
 
 // ============================================================================
@@ -136,6 +143,12 @@ fn deploy_v1_with_secp256r1_signer(
 fn upload_v2_wasm(env: &Env) -> BytesN<32> {
     env.deployer()
         .upload_contract_wasm(Bytes::from_slice(env, v2::WASM))
+}
+
+/// Upload v3 WASM and return its hash.
+fn upload_v3_wasm(env: &Env) -> BytesN<32> {
+    env.deployer()
+        .upload_contract_wasm(Bytes::from_slice(env, v3::WASM))
 }
 
 /// Creates a Context::Contract representing a call to `upgrade(new_wasm_hash)` on the
@@ -405,15 +418,74 @@ fn test_upgrade_allowed_again_after_migration_completes() {
 
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, v2_hash.clone());
-        // migrate() clears the flag via complete_migration; call it directly
-        // rather than running the v1→v2 data migration against v2-shaped storage.
-        upgradeable::complete_migration(&env);
+        <SmartAccount as SmartAccountUpgradeableMigratable>::migrate(&env, MigrationData::None);
     });
 
     // With no migration pending, a follow-up upgrade must be accepted
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, v2_hash.clone());
     });
+}
+
+// ============================================================================
+// Test: Upgrade, migrate, and upgrade again with real WASM
+// ============================================================================
+
+#[test]
+fn test_v2_account_can_upgrade_to_v3_and_upgrade_again() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let pk = BytesN::from_array(&env, &generate_ed25519_keypair().verifying_key().to_bytes());
+    let admin = v2::Signer::Ed25519(v2::Ed25519Signer { public_key: pk }, v2::SignerRole::Admin);
+    let contract_id = env.register(v2::WASM, (vec![&env, admin], Vec::<Address>::new(&env)));
+    let v3_hash = upload_v3_wasm(&env);
+
+    // The v2.0.0 code runs this call and sets MIGRATING
+    v2::Client::new(&env, &contract_id).upgrade(&v3_hash);
+
+    let v3_client = v3::Client::new(&env, &contract_id);
+    assert_eq!(
+        v3_client.try_migrate(&v3::MigrationData::V2ToV3),
+        Ok(Ok(()))
+    );
+    assert_eq!(v3_client.try_upgrade(&v3_hash), Ok(Ok(())));
+}
+
+#[test]
+fn test_v3_account_can_migrate_and_upgrade_again_after_upgrade() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Ed25519TestSigner::generate(SignerRole::Admin);
+    let contract_id = env.register(
+        v3::WASM,
+        (
+            vec![&env, admin.into_signer(&env)],
+            Vec::<Address>::new(&env),
+        ),
+    );
+    let v3_hash = upload_v3_wasm(&env);
+
+    let v3_client = v3::Client::new(&env, &contract_id);
+    v3_client.upgrade(&v3_hash);
+    assert_eq!(v3_client.try_migrate(&v3::MigrationData::None), Ok(Ok(())));
+    assert_eq!(v3_client.try_upgrade(&v3_hash), Ok(Ok(())));
+}
+
+#[test]
+fn test_v1_account_cannot_skip_data_migration_with_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (contract_id, _) = deploy_v1_with_ed25519_admin(&env);
+    v1::Client::new(&env, &contract_id).upgrade(&upload_v3_wasm(&env));
+
+    let v3_client = v3::Client::new(&env, &contract_id);
+    assert_eq!(
+        v3_client.try_migrate(&v3::MigrationData::None),
+        Err(Ok(Error::MigrationVersionMismatch.into()))
+    );
 }
 
 // ============================================================================

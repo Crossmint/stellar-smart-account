@@ -18,6 +18,8 @@ use v1_to_v2::{migrate_v1_to_v2, V1ToV2MigrationData};
 pub enum MigrationData {
     V1ToV2(V1ToV2MigrationData),
     V2ToV3,
+    /// Completes an upgrade that keeps the stored version. Changes no data.
+    None,
 }
 
 /// Reads the current contract version from instance storage.
@@ -48,6 +50,7 @@ pub fn run_migration(env: &Env, data: &MigrationData) {
         (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
         // v3 adds signer variants only; stored entries keep their shape.
         (2, MigrationData::V2ToV3) => Ok(()),
+        (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
         _ => panic_with_error!(env, Error::MigrationVersionMismatch),
     };
 
