@@ -9,23 +9,29 @@ The scope is the smart account and the crates that it links: `smart-account-inte
 
 ## Conventions
 
-Each section starts with a theorem, which is the general property. `Needs` gives the invariants that together prove it. A theorem holds when each of them holds. At the baseline, Theorems 1, 3, 5 and 9 hold, and the other five are open in one or more invariants.
+Each section starts with a theorem, which is the general property. `Needs` gives the invariants, assumptions and theorems from which it follows. A theorem holds when each of them holds. At the baseline, Theorems 1, 5 and 9 hold, and the other six are open in one or more invariants.
+
+A check on paper on 2026-12-03 gave the `Needs` lists. No statement in this document has a machine-checked proof.
+
+Sections 2 to 6 are about an account while it runs one revision. Section 7 and E-13 carry each theorem across an upgrade.
 
 | Term | Meaning |
 |---|---|
 | `A` | An account: one deployed instance of the contract |
-| signer | One entry of `A`: a key, a role, and for a Standard role its policies and its expiration |
+| signer | One entry of `A`: a key, a role, and for a Standard role its policies and its expiration. For a multisig, the key is its members and its threshold |
 | signer key | The name under which `A` stores a signer |
 | configuration | The signers of `A` with their keys, roles, policies and expirations |
 | unrestricted signer | An Admin, or a Standard signer with no policies |
 | limited signer | A Standard signer with one or more policies |
 | token policy | A policy on one token: an optional limit, a window, optional recipients and an optional expiration |
 | external policy | A policy that asks a different contract for the decision |
+| expired | A signer or a policy is expired when the ledger time is after its expiration time. With no expiration time, it never expires |
 | live policy | A policy that is not expired |
 | spend record | For one signer and one token policy: the amount charged in the current window, and the start of that window |
 | payload | The 32-byte hash that the host gives to `__check_auth` for one authorization (E-1) |
-| approval | The proof that one signer gives for one payload |
-| signing set | The signers that give an approval in one `__check_auth` call |
+| approval | The proof that one signer gives for one payload. The account counts an approval when it accepts that proof |
+| signing set | The signers whose approvals the account counts in one `__check_auth` call |
+| permits | A signer permits a context list when its role allows each context of the list at that time: AU-7, and section 5 for a limited signer |
 | context list | The calls that one authorization covers (E-2) |
 | self-call | A context whose contract is `A` itself |
 | quorum | A set of `threshold` members of one multisig |
@@ -55,23 +61,27 @@ Status:
 | E-4 | Atomicity. A failed call changes no state. This includes each write that `__check_auth` made for that call. |
 | E-5 | Isolation of contracts. Only the code of `A` writes the storage of `A`. A contract that `A` calls cannot write that storage, cannot enter `A` again, and cannot use the authority of `A` in a call to a third contract. |
 | E-6 | Clock. The ledger timestamp does not decrease. |
-| E-7 | Archival. An archived entry comes back with its last value (protocol 23). No state changes with time alone. |
+| E-7 | Archival. An archived persistent or instance entry comes back with its last value (protocol 23), so no such entry changes with time alone. The host deletes a temporary entry at the end of its lifetime. |
 | E-8 | Tokens. The token of a token policy obeys SEP-41. `transfer(from, to, amount)` moves exactly `amount` from `from` to `to`, and it needs the authorization of `from`. The token debits `A` only with an authorization of `A`. |
 | E-9 | WebAuthn. An authenticator uses a credential only for the relying party of that credential, and the client data comes from a client that obeys the WebAuthn specification. The contract does not check the relying party, the origin or the ceremony type. |
 | E-10 | External policies. For a signer with an external policy, the external contract decides which context lists with no self-call the signer permits. The Admin that adds the policy trusts that contract for that signer. |
 | E-11 | Plugins. This document states no invariant about plugins. Each `live` invariant assumes that each installed plugin accepts each authorization. |
 | E-12 | Toolchain. The compiler and `#[contractimpl]` export each function correctly. CVE-2026-26267 shows that an SDK version can break this. |
-| E-13 | Upgrade target. An Admin upgrades an account only to code that keeps section 7. The contract accepts each WASM hash that an Admin authorizes. |
+| E-13 | Upgrade target. An Admin upgrades an account only to code that keeps this document: sections 2 to 6 as the new revision, and section 7 for the upgrade. The contract accepts each WASM hash that an Admin authorizes. |
 | E-14 | Deployment. The host derives the address of a contract from the address of its deployer and a salt, and only that deployer can deploy at that address. The host runs a constructor one time, at deployment. |
 | E-15 | No authority in helpers. The factory and `Multicall` hold no asset and no authority. Any party can make them call any contract as the direct caller. |
 | E-16 | Signing clients. Each signer signs only a payload that has the address of the account (`AddressV2` credentials). The contract gets only the hash, so it cannot check this. One exception is `scripts/upgrade-wallet`, which signs `Address` credentials for `upgrade` and `migrate` only. These calls are self-calls, so their invocation tree has the address of the account. |
 | E-17 | Registered signers. An Admin registers only a signer that can sign. Each key is a valid public key whose private key the signer holds. The signer is small enough that each call can load it and check it in the resource limits of the network. The contract checks no key, and it has no bound on the size of a signer. |
+| E-18 | Reserved functions. The host rejects a direct call to a function whose name starts with `__`. Thus only the host calls `__check_auth`, and only to check an authorization of `A`. |
+| E-19 | Submission. For each authorization, a party sends the transaction to the network and pays its fees. The fees include the restoration of archived entries. An account cannot send a transaction or pay a fee itself. |
 
 ## 2. Identity
 
-> **Theorem 1 (Identity).** The address of an account commits to its code and its first configuration. No party can put a different configuration at the address of an account, also before the account exists. An approval for one account gives no authority on a different account.
+> **Theorem 1 (Identity).** The address of an account that the factory deployed commits to its first code and its first configuration. No party can deploy a different code or a different first configuration at that address, also before the account exists. An approval for one account gives no authority on a different account.
 >
-> Needs: ID-1 to ID-4.
+> Needs: ID-1 to ID-4, ID-6, ID-7.
+
+An account that a different deployer made is outside the first two sentences. By E-14, that deployer selects the code and the configuration for its address.
 
 **ID-1** `crypto` `holds` **Genesis commitment.** The factory deploys an account at the address that `get_deployed_address` gives for the same salt, WASM hash and constructor arguments. The address commits to all three. Needs: E-3, E-14.
 
@@ -79,15 +89,19 @@ Status:
 
 **ID-3** `step` `holds` **Create is inert.** A deployment to the address of an account that exists changes no part of that account.
 
-**ID-4** `crypto` `holds` **Isolation.** An approval that a signer gives for one account counts for that account only, also when the key of the signer is registered in a different account. Needs: E-1, E-16.
+**ID-4** `crypto` `holds` **Isolation.** An approval that a signer gives for one account counts for that account only, also when the key of the signer is registered in a different account. Needs: AU-1, E-1, E-3, E-16.
 
 **ID-5** `state` `open` **True interface.** The contract spec in the WASM has exactly one entry for each exported function, type and error. ID-5 is not a part of Theorem 1.
 
+**ID-6** `step` `holds` **One deployment path.** Each deployment that the factory makes is at the address that ID-1 gives. The factory has no other way to deploy, and its code cannot change.
+
+**ID-7** `step` `holds` **Genesis is the arguments.** The first configuration of an account is exactly the signer list in its constructor arguments. No other input changes it.
+
 ## 3. Authorization
 
-> **Theorem 2 (Authorization).** Each successful `__check_auth` of `A` has a signing set in which each signer is registered in `A` at that time, is not expired, and gave an approval of exactly this payload. One signer of the set has a role that permits the complete context list. One approval permits one execution.
+> **Theorem 2 (Authorization).** Each successful `__check_auth` of `A` has a signing set in which each signer is registered in `A` at that time, is not expired, and gave an approval of exactly this payload. One signer of the set has a role that permits the complete context list. One approval permits at most one execution.
 >
-> Needs: AU-1 to AU-11, ID-4, E-1, E-2.
+> Needs: AU-1 to AU-11, ID-4, E-1, E-2, E-3, E-9, E-17.
 
 **AU-1** `auth` `holds` **Sound authentication.** The account counts an approval of a signer only in these cases.
 
@@ -96,11 +110,13 @@ Status:
 - WebAuthn: the key signed the assertion. The assertion has user presence and user verification, and its challenge is exactly the payload. Needs: E-9.
 - Multisig: AU-4.
 
+With E-3 and E-17, a counted approval shows that the signer gave it.
+
 **AU-2** `auth` `holds` **No approval, no authority.** An empty signing set authorizes nothing. The account counts no approval of a key that is not registered.
 
 **AU-3** `state` `open` **One key, one member.** No public key is two times in one multisig. A P-256 key is one key whether it signs raw or through WebAuthn. The same key can be in two different signers of one account.
 
-**AU-4** `auth` `holds` **Sound quorum.** A multisig approves only if `threshold` or more different members approve the same payload, each approving key is a member, and `threshold` is 1 or more. With AU-3, different members have different keys, so a quorum cannot count one key two times.
+**AU-4** `auth` `holds` **Sound quorum.** A multisig approves a payload only if `threshold` or more different members approve that payload, each under the case of AU-1 for its key type. Each approving key is a member, and `threshold` is 1 or more. With AU-3, different members have different keys, so a quorum cannot count one key two times.
 
 **AU-5** `crypto` `holds` **Proof types do not mix.** A proof of one type never satisfies a signer of a different type. A raw P-256 proof never satisfies a WebAuthn signer, and a WebAuthn proof never satisfies a Secp256r1 signer.
 
@@ -122,31 +138,35 @@ Status:
 
 **AU-11** `auth` `holds` **External policies fail closed.** An external policy permits a context list only when its contract returns success. An error, a trap or a wrong return type permits nothing. An external policy never permits a self-call.
 
+**AU-12** `auth` `holds` **Closed interface.** The account has no entry point other than the calls of AU-7, the constructor and `__check_auth`. Only the host runs the constructor and `__check_auth`. Needs: E-12, E-14, E-18.
+
 ## 4. Configuration
 
-> **Theorem 3 (Continuity).** At each time, the configuration of an account is its first configuration, changed by the calls that its Admins authorized, in their order, and by nothing else. Its spend records are the ones that its authorized spends made. No other party changes them, and time alone does not change them.
+> **Theorem 3 (Continuity).** At each time, the configuration of an account is its first configuration, changed by the calls that its Admins authorized, in their order, and by nothing else. Its spend records are the ones that its authorized spends made, and that its Admins made when they added or removed a policy. No other party changes them, and time alone does not change them.
 >
-> Needs: CF-1 to CF-3, AU-7, E-4, E-5, E-7.
+> Needs: Theorem 2, CF-1 to CF-3, CF-5, AU-7, AU-12, SL-7, SL-8, E-4, E-5, E-7, E-18.
 
 **CF-1** `auth` `holds` **Only an Admin changes the configuration.** Each part of the configuration changes only in the constructor or through a call that an Admin authorized. A Standard signer changes only its own spend records.
 
 **CF-2** `step` `holds` **Frame.** A successful `__check_auth` changes at most one spend record: the record of the policy that permitted it. A call that fails changes nothing.
 
-**CF-3** `state` `holds` **True storage.** Each stored signer is under the signer key that its value gives. `add_signer` never replaces a signer. `update_signer` and `revoke_signer` change only the signer that they name.
+**CF-3** `state` `holds` **True storage.** Each stored signer is under the signer key that its value gives. `add_signer` adds exactly the signer that it names, and it never replaces a signer. `update_signer` and `revoke_signer` change only the signer that they name. `install_plugin`, `uninstall_plugin` and `upgrade` change no signer.
 
-**CF-4** `state` `open` **Valid on each path.** Each stored signer satisfies each rule that this document puts on a configuration (AU-3, AU-4, SL-3, SL-4, LV-2), on each path by which it entered: the constructor, `add_signer`, `update_signer` and `migrate`. CF-4 is not a part of Theorem 3. Theorems 2, 4 and 6 use it.
+**CF-4** `state` `open` **Valid on each path.** Each stored signer satisfies each rule that this document puts on a configuration (AU-3, AU-4, SL-3, SL-4, LV-2), on each path by which it entered: the constructor, `add_signer`, `update_signer` and `migrate`. CF-4 is in no `Needs` list. It is the way to prove the `state` invariants that it names: by induction over these paths.
+
+**CF-5** `state` `holds` **Durable state.** The account keeps each part of its state in persistent or instance storage, and no part in temporary storage. Thus E-7 covers each part.
 
 ## 5. Spending limits
 
-For a context list `c` and a token `x`, `out_x(c)` is the sum of the amounts of the `transfer` calls on `x` in `c`. For a policy `ℓ` and a time `now`, `spent(ℓ, now)` is the amount that was charged to `ℓ` in the window that contains `now`.
+For a context list `c` and a token `x`, `out_x(c)` is the sum of the amounts of the `transfer` calls on `x` in `c`. For a policy `ℓ` and a time `now`, `spent(ℓ, now)` is the amount that was charged to `ℓ` in the window that contains `now`. An authorization moves an amount of `x` out of the account when a call that it covers debits the balance of `A` on `x`. For each successful authorization, the account selects the signer of AU-8: one signer of the signing set that permits the complete context list.
 
-> **Theorem 4 (Spending limit).** For a limited signer `i` whose policies are all token policies, and for each token `x`: in one window of the live policy of `i` on `x`, the authorizations that `i` permits move `limit` of `x` or less out of the account. With no live policy on `x`, they move nothing.
+> **Theorem 4 (Spending limit).** For a limited signer `i` whose policies are all token policies, and for each token `x`: each authorization for which the account selects `i`, and that moves `x` out of the account, leaves the total of `x` that such authorizations moved in the current window of the live policy of `i` on `x` at or below the limit of that policy at that time. Thus, in a window in which no Admin changes the policy, they move `limit` of `x` or less. A policy with no limit gives no bound. With no live policy on `x`, they move nothing of `x`.
 >
-> Needs: SL-1 to SL-11, AU-8, CF-2, E-2, E-6, E-8.
+> Needs: Theorem 3, SL-1 to SL-11, AU-8, CF-2, E-2, E-6, E-8.
 
 > **Theorem 5 (Recipients).** Under a token policy that names recipients, each transfer that the policy permits goes to a named recipient.
 >
-> Needs: SL-12, SL-2, SL-10, E-8.
+> Needs: SL-12, SL-2, SL-10, E-2, E-8.
 
 A signer that has an external policy is outside Theorems 4 and 5, because the external contract decides (E-10).
 
@@ -158,17 +178,17 @@ A signer that has an external policy is outside Theorems 4 and 5, because the ex
 
 **SL-4** `state` `open` **One record for each policy.** Each token policy of a signer has its own spend record. No two policies of one signer use one record.
 
-**SL-5** `step` `holds` **Nothing is hidden.** The charge is the sum of the amounts of each context in the list. The order of the contexts does not change it, and a context that is in the list two times counts two times. A context that the policy does not permit makes the policy reject the complete list. Needs: E-2.
+**SL-5** `step` `holds` **Nothing is hidden.** The charge is the sum of the amounts of each context in the list, and a policy permits no amount below 0. The order of the contexts does not change it, and a context that is in the list two times counts two times. A context that the policy does not permit makes the policy reject the complete list. Needs: E-2.
 
-**SL-6** `step` `holds` **Windows.** A policy with a window of `w` seconds has a first window that starts at or before its first charge. A new window starts at the first charge that comes `w` seconds or more after the start of the current window, and it starts with nothing charged. A policy with `w = 0` has one window that never ends. Needs: E-6, SL-7.
+**SL-6** `step` `holds` **Windows.** A policy with a window of `w` seconds has a first window that starts when the policy enters or later, and at or before its first charge. A new window starts at the first charge that comes `w` seconds or more after the start of the current window, and at no other time. It starts with nothing charged. A policy with `w = 0` has one window that never ends. Needs: E-6, SL-7.
 
-**SL-7** `state` `holds` **The account owns the records.** The amount charged to a policy starts at zero. It changes only through SL-1 and the start of a new window. No caller gives a record value.
+**SL-7** `state` `holds` **The account owns the records.** The amount charged to a policy starts at zero when the policy enters. Until the policy or its signer leaves, it changes only through SL-1 and the start of a new window. No caller gives a record value.
 
 **SL-8** `step` `holds` **Stricter is never looser.** An Admin update that keeps a policy keeps its spend record. Thus an update that makes a limit smaller or a window longer gives the signer no new allowance in the current window.
 
 **SL-9** `step` `open` **Exact arithmetic.** No overflow, wrap or saturation changes a result of the limit, window or entry-lifetime calculation.
 
-**SL-10** `step` `holds` **Never skipped.** No authorization that a limited signer permits succeeds without each check of this section. An authorization that fails, or that an unrestricted signer of the signing set permits, charges nothing.
+**SL-10** `step` `holds` **Never skipped.** No authorization for which the account selects a limited signer succeeds without each check of this section. An authorization that fails, or for which the account selects an unrestricted signer, charges nothing.
 
 **SL-11** `auth` `holds` **Expired policy.** A policy with an expiration time permits nothing after that time.
 
@@ -178,9 +198,11 @@ From SL-6, in each interval of length `Δ` the signer moves `(⌈Δ / w⌉ + 1) 
 
 ## 6. Liveness
 
-> **Theorem 6 (No lockout).** While an account exists, its Admins can manage it and can authorize each call, and each registered signer that is not expired can use the authority of its role. No party other than an Admin can end this.
+> **Theorem 6 (No lockout).** While an account has no pending migration, its Admins can manage it and can authorize each call, and each registered signer that is not expired can use the authority of its role. An Admin can complete each pending migration. No party other than an Admin can end this. For a signer with an external policy, the external contract decides what that authority is (E-10).
 >
-> Needs: LV-1 to LV-5, UP-9, E-7, E-11, E-17.
+> Needs: Theorem 3, LV-1 to LV-8, SL-9, UP-1, UP-9, E-10, E-11, E-17, E-19.
+
+While a migration is pending, UP-10 gives what the account permits.
 
 **LV-1** `state` `holds` **An Admin exists.** One or more signers have the Admin role. No call removes the last Admin or takes its role away.
 
@@ -192,11 +214,17 @@ From SL-6, in each interval of length `Δ` the signer moves `(⌈Δ / w⌉ + 1) 
 
 **LV-5** `live` `holds` **Precision.** A limited signer permits each context list that SL-2 allows and that keeps SL-1, SL-11 and SL-12.
 
+**LV-6** `live` `holds` **Complete authentication.** The account counts each approval of a registered signer that is not expired, when its proof is valid under AU-1 and is in the limits that the appendix gives. Needs: E-17.
+
+**LV-7** `live` `holds` **Complete roles.** An Admin permits each context list. An unrestricted Standard signer permits each context list with no self-call.
+
+**LV-8** `live` `holds` **Management works.** A call of `add_signer`, `update_signer` or `revoke_signer` that an Admin authorizes fails only for a reason that this document gives: a configuration rule of the appendix, CF-3, LV-1, SL-9, or an external policy contract that does not accept its addition (E-10).
+
 ## 7. Upgrades
 
 A revision is one build of the account code. An upgrade replaces the revision `r` of one account with a revision `r′`. It is the `upgrade` call and the `migrate` call that completes it. The version of an account is the version number in its storage, and an account with no stored number has version 1. A migration is pending from the `upgrade` call until its `migrate` call.
 
-The account state has four parts:
+The account state has five parts:
 
 | Part | Content |
 |---|---|
@@ -204,16 +232,19 @@ The account state has four parts:
 | Configuration | The signers with their keys, roles, policies and expirations |
 | Spend records | For each token policy, the amount charged and the start of the window |
 | Replay state | The nonces that the host keeps for `A` (E-1) |
+| Control state | The Admin count and the initialized flag |
+
+The version and the pending flag are the record of the upgrade itself (UP-8, UP-11). The installed plugins are outside this document (E-11).
 
 Each statement in this section is about two revisions, so the proof of one revision does not give it. Each release proves it again. The statuses are for one upgrade, from revision 1 (`v1.0.0`) to the baseline.
 
-> **Theorem 7 (Preservation).** An upgrade changes no part of the account state. `r′` reads each signer, policy and spend record with the value that `r` wrote. No signer, limit or spend record is added, removed or reset.
+> **Theorem 7 (Preservation).** The `upgrade` call and the `migrate` call change no part of the account state, other than the nonces that the two calls use. After the migration, `r′` reads each signer, policy and spend record that `r` wrote, with the same value. No signer, limit or spend record is added, removed or reset.
 >
-> Needs: UP-1 to UP-6.
+> Needs: UP-1 to UP-4, UP-12, E-1.
 
 **UP-1** `step` `open` **Signers kept.** `r′` reads each signer that `r` wrote, with the same key and the same role. An upgrade adds no signer and removes none.
 
-**UP-2** `step` `open` **Limits kept.** Each restriction of a signer stays. A limited signer stays limited, and an unrestricted signer stays unrestricted.
+**UP-2** `step` `open` **Limits kept.** Each signer has under `r′` the policies and the expiration that it had under `r`, with the same parameters, and no other policy. Thus a limited signer stays limited, and an unrestricted signer stays unrestricted.
 
 **UP-3** `step` `holds` **Allowance kept.** Each spend record keeps its amount and the start of its window. An upgrade starts no new window, so Theorem 4 holds for a window that contains an upgrade.
 
@@ -223,9 +254,11 @@ Each statement in this section is about two revisions, so the proof of one revis
 
 **UP-6** `crypto` `holds` **Approvals keep their meaning.** An approval that a signer gave under `r` permits under `r′` the call that the signer approved, or nothing. Needs: E-1.
 
-> **Theorem 8 (Still usable).** An upgrade does not take an account from its signers. After each `upgrade`, an Admin of the account can complete the migration, and then each signer works as before. While a migration is pending, the account permits nothing that it did not permit before the upgrade.
+> **Theorem 8 (Still usable).** An upgrade does not take an account from its signers, and it gives no party a new authority. Only an Admin can start or complete it. After each `upgrade`, an Admin of the account can complete the migration, and then each signer has the authority that it had before. While a migration is pending, the upgrade makes nothing permitted that `r` did not permit.
 >
-> Needs: UP-7 to UP-11.
+> Needs: Theorem 7, Theorems 2 to 6 for `r′` (E-13), UP-5 to UP-7, UP-9, UP-10, E-11, E-17.
+
+UP-8 and UP-11 are in no `Needs` list. A proof of UP-9 uses them.
 
 **UP-7** `auth` `holds` **Only an Admin upgrades.** `upgrade` and `migrate` need an Admin of the account.
 
@@ -233,9 +266,11 @@ Each statement in this section is about two revisions, so the proof of one revis
 
 **UP-9** `live` `open` **Migration is always possible.** After each successful `upgrade`, an Admin of the account can make a `migrate` call that succeeds.
 
-**UP-10** `step` `holds` **Nothing wider while pending.** While a migration is pending, the account permits only what it permitted before the upgrade.
+**UP-10** `step` `holds` **Nothing wider while pending.** While a migration is pending, a signer permits a context list only if it permitted that list under `r`, or an Admin changed that signer after the `upgrade` call.
 
 **UP-11** `state` `holds` **Honest version.** While no migration is pending, the version of an account is the version of its code. The version never decreases.
+
+**UP-12** `step` `open` **Control state kept.** An upgrade keeps the account initialized. After the migration, the Admin count is the number of Admins that `r′` reads.
 
 UP-3 has no case for this upgrade, because revision 1 has no spend records. It binds the first release that has the case.
 
@@ -243,13 +278,15 @@ A test on 2026-12-02 is the basis of UP-10. It ran each signer kind of revision 
 
 ## 8. Batches
 
-> **Theorem 9 (Batch).** `Multicall::exec` runs its calls in their order with the authority that its caller gave, and with no other authority. All the strict calls succeed, or the batch changes nothing.
+> **Theorem 9 (Batch).** `Multicall::exec` runs exactly its calls, in their order, with the authority that its caller gave. `Multicall` adds no authority of its own. All the strict calls succeed, or the batch changes nothing.
 >
-> Needs: MC-1, MC-2, E-15.
+> Needs: MC-1 to MC-3, E-1, E-2, E-15.
 
 **MC-1** `auth` `holds` **The caller authorizes.** `exec` needs the authorization of its caller.
 
 **MC-2** `step` `holds` **Strict calls are atomic.** A failed call with `allow_failure = false` reverts the complete batch. A failed call with `allow_failure = true` changes nothing, and the batch continues.
+
+**MC-3** `step` `holds` **Exact dispatch.** `exec` makes one call for each entry of its list, in the order of the list, with the contract, the function and the arguments of that entry. It makes no other call.
 
 ## 9. Open items
 
@@ -265,6 +302,7 @@ A test on 2026-12-02 is the basis of UP-10. It ran each signer kind of revision 
 | SL-9 | A reset window near `u32::MAX × 5` seconds makes `add_signer` trap, and a longer window gets a wrong entry lifetime. A total above `i128::MAX` counts as `i128::MAX`, so a limit of `i128::MAX` does not restrict. | Tested; Source | WAL-14163 |
 | UP-1 | A migration list with one Ed25519 Admin key two times passed the Admin count check and left out a passkey Admin. That Admin stayed in the layout of revision 1, and the baseline could not find it. A Standard signer that the list leaves out also stays in that layout, and `migrate` does not require it in the list. | Tested; Source | WAL-14161 |
 | UP-2 | The migration drops each `TimeWindowPolicy`. A signer that had only that policy becomes unrestricted. Accepted risk. | Source | WAL-12924 |
+| UP-12 | `migrate` reads the Admin count and does not write it. After the UP-1 case, the count is 2 and the baseline reads one Admin. Then the last-Admin check lets that Admin leave the Admin role, and the account has no Admin that the baseline reads. | Source | WAL-14161 |
 | UP-9 | `migrate` has a path for version 1 only. On an account at version 2, each `migrate` call fails after an `upgrade`, and then each later `upgrade` fails too. An account of revision 1 whose Admins are all passkeys cannot authorize `migrate`, which is an accepted risk. | Tested | WAL-14160, WAL-13265 |
 
 ## Appendix: facts about the baseline
@@ -273,13 +311,15 @@ A proof can use these facts. They are not goals, and they can change when the co
 
 - The signer key is the public key for Ed25519 and Secp256r1, the credential ID for WebAuthn, and the multisig ID for a multisig.
 - One key can be a signer and also a member of a multisig, or a member of two multisigs. The payload names no signer, so the party that sends the transaction selects which signer the approval counts for.
-- `admin_cnt` is the number of stored Admin signers. LV-1 and the count check of `migrate` depend on it.
+- `admin_cnt` counts the stored Admin signers. `add_signer` and `update_signer` keep it exact. LV-1 and the count check of `migrate` depend on it. `migrate` reads it and does not write it (UP-12).
+- `add_signer`, `update_signer`, `revoke_signer`, `install_plugin` and `uninstall_plugin` need the authorization of the account only while the initialized flag is set. The constructor sets the flag as its last step, and no code clears it. Revision 1 and the baseline keep it under the same key.
+- The account calls only its installed plugins and its external policy contracts. It authorizes no call as itself.
 - The account checks no key. `add_signer` accepts an Admin whose P-256 key is not a point on the curve, and `admin_cnt` counts that Admin. Such a signer can approve nothing (E-17).
 - The account has no bound on the members of a multisig, the policies of a signer, the recipients of a policy or the signing set. No measurement gives the largest signer that fits in the resource limits (E-17).
-- `revoke_signer` fails for an Admin. An Admin leaves only through `update_signer` to the Standard role, and only when a different Admin exists.
+- `update_signer` and `revoke_signer` fail for a signer key that is not registered. `revoke_signer` fails for an Admin. An Admin leaves only through `update_signer` to the Standard role, and only when a different Admin exists.
 - `__check_auth` fails when one key of the signing set is not registered, when one signer is expired, or when one proof does not verify, also when the other approvals are sufficient.
 - The account keeps no link between an approval and the time of registration. An approval from before a revocation counts again if an Admin registers the key again, while its nonce is not used and its expiration ledger is not past.
-- `__check_auth` asks the Admins of the signing set first. It charges a spend only when no Admin of the set permits.
+- `__check_auth` asks the Admins of the signing set first. It charges a spend only when no Admin of the set permits. Then it asks the Standard signers in the order of their signer keys, and it selects the first that permits. So it can charge a limited signer also when an unrestricted Standard signer is in the signing set.
 - A limited signer is charged on the first policy of its list that permits.
 - `__check_auth` calls the installed plugins only after the signer checks pass. A plugin can stop an authorization, and it cannot make one pass. Each failure of `on_auth` stops the authorization, also a trap (WAL-14167).
 - A WebAuthn proof needs authenticator data of 37 bytes or more and client data of 1,024 bytes or less. The contract reads only the `challenge` field of the client data.
