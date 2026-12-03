@@ -11,7 +11,7 @@ The scope is the smart account and the crates that it links: `smart-account-inte
 
 Each section starts with a theorem, which is the general property. `Needs` gives the invariants, assumptions and theorems from which it follows. A theorem holds when each of them holds. At the baseline, Theorems 1, 5 and 9 hold, and the other six are open in one or more invariants.
 
-A check on paper on 2026-12-03 gave the `Needs` lists. `security/lean` has a machine-checked proof of Theorems 2, 3 and 4, and of the first two sentences of Theorem 1. Each proof is from a formal reading of the items of its list, and `lake build` in that directory checks it. No other statement has a machine-checked proof.
+A check on paper on 2026-12-03 gave the `Needs` lists. `security/lean` has a machine-checked proof of each theorem, from a formal reading of the items of its list, and `lake build` in that directory checks the proofs. The third sentence of Theorem 1 is ID-4, and ID-4 has no derivation there. No invariant has a machine-checked proof from the code.
 
 Sections 2 to 6 are about an account while it runs one revision. Section 7 and E-13 carry each theorem across an upgrade.
 
@@ -214,7 +214,7 @@ While a migration is pending, UP-10 gives what the account permits.
 
 **LV-5** `live` `holds` **Precision.** A limited signer permits each context list that SL-2 allows and that keeps SL-1, SL-11 and SL-12.
 
-**LV-6** `live` `holds` **Complete authentication.** The account counts each approval of a registered signer that is not expired, when its proof is valid under AU-1 and is in the limits that the appendix gives. Needs: E-17.
+**LV-6** `live` `holds` **Complete authentication.** The account counts each approval of a registered signer that is not expired, when its proof is valid under AU-1 and is in the limits that the appendix gives. It accepts the authorization when it counts each approval of the signing set and one signer of the set permits the context list. Needs: E-11, E-17.
 
 **LV-7** `live` `holds` **Complete roles.** An Admin permits each context list. An unrestricted Standard signer permits each context list with no self-call.
 
@@ -256,7 +256,7 @@ Each statement in this section is about two revisions, so the proof of one revis
 
 > **Theorem 8 (Still usable).** An upgrade does not take an account from its signers, and it gives no party a new authority. Only an Admin can start or complete it. After each `upgrade`, an Admin of the account can complete the migration, and then each signer has the authority that it had before. While a migration is pending, the upgrade makes nothing permitted that `r` did not permit.
 >
-> Needs: Theorem 7, Theorems 2 to 6 for `r′` (E-13), UP-5 to UP-7, UP-9, UP-10, E-11, E-17.
+> Needs: Theorem 7, Theorems 2 to 6 for `r` and for `r′` (E-13), UP-5 to UP-7, UP-9, UP-10, E-11, E-17.
 
 UP-8 and UP-11 are in no `Needs` list. A proof of UP-9 uses them.
 

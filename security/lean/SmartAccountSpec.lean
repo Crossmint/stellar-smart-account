@@ -3,3 +3,7 @@ import SmartAccountSpec.Identity
 import SmartAccountSpec.Authorization
 import SmartAccountSpec.Continuity
 import SmartAccountSpec.Spending
+import SmartAccountSpec.Recipients
+import SmartAccountSpec.Liveness
+import SmartAccountSpec.Upgrade
+import SmartAccountSpec.Batch
