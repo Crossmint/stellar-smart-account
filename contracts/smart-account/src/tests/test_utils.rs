@@ -301,14 +301,9 @@ impl TestSignerTrait for WebauthnTestSigner {
     }
 }
 
-// ============================================================================
-// ML-DSA-65
-// ============================================================================
-
 use ml_dsa::{signature::Signer as _, MlDsa65, Seed, SigningKey as MlDsaSigningKey};
 use smart_account_interfaces::MlDsa65Signer;
 
-/// Monotonic counter for deterministic, unique ML-DSA-65 test keys (no `rand`).
 static ML_DSA65_SEED_COUNTER: AtomicU32 = AtomicU32::new(1);
 
 pub struct MlDsa65TestSigner(pub MlDsaSigningKey<MlDsa65>, pub SignerRole);

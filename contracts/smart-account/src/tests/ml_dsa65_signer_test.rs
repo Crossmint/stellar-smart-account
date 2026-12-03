@@ -39,10 +39,6 @@ fn check_auth(
     })
 }
 
-// ============================================================================
-// Verifier
-// ============================================================================
-
 #[test]
 fn test_ml_dsa65_valid_signature() {
     let env = setup();
@@ -118,10 +114,6 @@ fn test_ml_dsa65_signer_key_is_sha256_of_public_key() {
     assert_eq!(key, SignerKey::MlDsa65(BytesN::from_array(&env, &expected)));
 }
 
-// ============================================================================
-// __check_auth
-// ============================================================================
-
 #[test]
 fn test_ml_dsa65_end_to_end_auth() {
     let env = setup();
@@ -169,10 +161,6 @@ fn test_ml_dsa65_unknown_key_id_rejected() {
 
     assert_eq!(result, Err(Error::SignerNotFound));
 }
-
-// ============================================================================
-// Hybrid multisig (Ed25519 + ML-DSA-65)
-// ============================================================================
 
 struct HybridAccount {
     contract_id: Address,

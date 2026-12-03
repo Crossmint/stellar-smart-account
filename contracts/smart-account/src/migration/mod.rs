@@ -48,7 +48,6 @@ pub fn run_migration(env: &Env, data: &MigrationData) {
 
     let result = match (version, data) {
         (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
-        // v3 adds signer variants only; stored entries keep their shape.
         (2, MigrationData::V2ToV3) => Ok(()),
         (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
         _ => panic_with_error!(env, Error::MigrationVersionMismatch),

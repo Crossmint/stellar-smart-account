@@ -4,9 +4,6 @@
 //! - v1: from the v1.0.0 GitHub release (optimized)
 //! - v2: built from the source at #123
 //! - v3: built from the source that added `MigrationData::None`
-//!
-//! `v2::Client::migrate` runs the v2 fixture's code. Tests for this source's
-//! `migrate()` call it natively with `env.as_contract`.
 
 extern crate alloc;
 extern crate std;
@@ -1326,12 +1323,6 @@ fn test_migrate_rejects_partial_admin_migration() {
     }));
 }
 
-// ============================================================================
-// Test: v2 → v3
-// ============================================================================
-
-/// Registers the current contract code and sets the stored contract version.
-/// v2 and v3 accounts differ in storage only by this version value.
 fn register_account_at_version(env: &Env, version: u32) -> Address {
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let contract_id = env.register(

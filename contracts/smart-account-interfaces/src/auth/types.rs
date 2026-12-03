@@ -78,7 +78,6 @@ pub enum SignerKey {
     Secp256r1(BytesN<65>),
     Webauthn(Bytes),
     Multisig(BytesN<32>),
-    /// SHA-256 of the ML-DSA-65 public key.
     MlDsa65(BytesN<32>),
 }
 
@@ -101,8 +100,6 @@ pub struct WebauthnSigner {
     pub public_key: BytesN<65>,
 }
 
-/// Post-quantum signer using ML-DSA-65 (FIPS 204). Verified by the
-/// `verify_sig_ml_dsa_65` host function (protocol 30+).
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MlDsa65Signer {
