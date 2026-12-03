@@ -11,7 +11,7 @@ The scope is the smart account and the crates that it links: `smart-account-inte
 
 Each section starts with a theorem, which is the general property. `Needs` gives the invariants, assumptions and theorems from which it follows. A theorem holds when each of them holds. At the baseline, Theorems 1, 5 and 9 hold, and the other six are open in one or more invariants.
 
-A check on paper on 2026-12-03 gave the `Needs` lists. No statement in this document has a machine-checked proof.
+A check on paper on 2026-12-03 gave the `Needs` lists. `security/lean` has a machine-checked proof of Theorems 2, 3 and 4, and of the first two sentences of Theorem 1. Each proof is from a formal reading of the items of its list, and `lake build` in that directory checks it. No other statement has a machine-checked proof.
 
 Sections 2 to 6 are about an account while it runs one revision. Section 7 and E-13 carry each theorem across an upgrade.
 

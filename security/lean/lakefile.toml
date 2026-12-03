@@ -1,0 +1,5 @@
+name = "SmartAccountSpec"
+defaultTargets = ["SmartAccountSpec"]
+
+[[lean_lib]]
+name = "SmartAccountSpec"
