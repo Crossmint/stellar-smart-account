@@ -3,7 +3,7 @@
 //! These tests use pre-built WASM binaries:
 //! - v1: from the v1.0.0 GitHub release (optimized)
 //! - v2: built from the source at #123
-//! - v3: built from the source that added `MigrationData::None`
+//! - v3: built from the source that uses the ML-DSA-87 signer
 
 extern crate alloc;
 extern crate std;
