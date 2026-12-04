@@ -78,7 +78,7 @@ pub enum SignerKey {
     Secp256r1(BytesN<65>),
     Webauthn(Bytes),
     Multisig(BytesN<32>),
-    MlDsa65(BytesN<32>),
+    MlDsa87(BytesN<32>),
 }
 
 #[contracttype]
@@ -102,8 +102,8 @@ pub struct WebauthnSigner {
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
-pub struct MlDsa65Signer {
-    pub public_key: BytesN<1952>,
+pub struct MlDsa87Signer {
+    pub public_key: BytesN<2592>,
 }
 
 #[contracttype]
@@ -112,7 +112,7 @@ pub enum MultisigMember {
     Ed25519(Ed25519Signer),
     Secp256r1(Secp256r1Signer),
     Webauthn(WebauthnSigner),
-    MlDsa65(MlDsa65Signer),
+    MlDsa87(MlDsa87Signer),
 }
 
 #[contracttype]
@@ -130,7 +130,7 @@ pub enum Signer {
     Secp256r1(Secp256r1Signer, SignerRole),
     Webauthn(WebauthnSigner, SignerRole),
     Multisig(MultisigSigner, SignerRole),
-    MlDsa65(MlDsa65Signer, SignerRole),
+    MlDsa87(MlDsa87Signer, SignerRole),
 }
 
 impl Ed25519Signer {
@@ -151,8 +151,8 @@ impl WebauthnSigner {
     }
 }
 
-impl MlDsa65Signer {
-    pub fn new(public_key: BytesN<1952>) -> Self {
+impl MlDsa87Signer {
+    pub fn new(public_key: BytesN<2592>) -> Self {
         Self { public_key }
     }
 }
@@ -174,7 +174,7 @@ impl Signer {
             Signer::Secp256r1(_, role) => role.clone(),
             Signer::Webauthn(_, role) => role.clone(),
             Signer::Multisig(_, role) => role.clone(),
-            Signer::MlDsa65(_, role) => role.clone(),
+            Signer::MlDsa87(_, role) => role.clone(),
         }
     }
 
@@ -212,10 +212,10 @@ impl From<WebauthnSigner> for SignerKey {
     }
 }
 
-impl From<MlDsa65Signer> for SignerKey {
-    fn from(signer: MlDsa65Signer) -> Self {
+impl From<MlDsa87Signer> for SignerKey {
+    fn from(signer: MlDsa87Signer) -> Self {
         let env = signer.public_key.env().clone();
-        SignerKey::MlDsa65(env.crypto().sha256(&signer.public_key.into()).to_bytes())
+        SignerKey::MlDsa87(env.crypto().sha256(&signer.public_key.into()).to_bytes())
     }
 }
 
@@ -225,7 +225,7 @@ impl From<MultisigMember> for SignerKey {
             MultisigMember::Ed25519(signer) => signer.into(),
             MultisigMember::Secp256r1(signer) => signer.into(),
             MultisigMember::Webauthn(signer) => signer.into(),
-            MultisigMember::MlDsa65(signer) => signer.into(),
+            MultisigMember::MlDsa87(signer) => signer.into(),
         }
     }
 }
@@ -243,7 +243,7 @@ impl From<Signer> for SignerKey {
             Signer::Secp256r1(signer, _) => signer.into(),
             Signer::Webauthn(signer, _) => signer.into(),
             Signer::Multisig(signer, _) => signer.into(),
-            Signer::MlDsa65(signer, _) => signer.into(),
+            Signer::MlDsa87(signer, _) => signer.into(),
         }
     }
 }

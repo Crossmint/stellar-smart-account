@@ -9,11 +9,11 @@ use crate::{
     auth::signers::SignatureVerifier,
     error::Error,
     tests::test_utils::{
-        get_token_auth_context, setup, Ed25519TestSigner, MlDsa65TestSigner, TestSignerTrait,
+        get_token_auth_context, setup, Ed25519TestSigner, MlDsa87TestSigner, TestSignerTrait,
     },
 };
 use smart_account_interfaces::{
-    Ed25519Signer, MlDsa65Signer, MultisigMember, MultisigSigner, Signer, SignerKey, SignerRole,
+    Ed25519Signer, MlDsa87Signer, MultisigMember, MultisigSigner, Signer, SignerKey, SignerRole,
 };
 
 fn payload_hash(env: &Env) -> soroban_sdk::crypto::Hash<32> {
@@ -40,50 +40,50 @@ fn check_auth(
 }
 
 #[test]
-fn test_ml_dsa65_valid_signature() {
+fn test_ml_dsa87_valid_signature() {
     let env = setup();
-    let signer = MlDsa65TestSigner::generate(SignerRole::Admin);
+    let signer = MlDsa87TestSigner::generate(SignerRole::Admin);
     let payload = payload_hash(&env);
     let (_, proof) = signer.sign(&env, &payload.to_bytes());
 
-    MlDsa65Signer::new(signer.public_key(&env))
+    MlDsa87Signer::new(signer.public_key(&env))
         .verify(&env, &payload, &proof)
         .unwrap();
 }
 
 #[test]
 #[should_panic(expected = "Error(Crypto, InvalidInput)")]
-fn test_ml_dsa65_signature_from_other_key_panics() {
+fn test_ml_dsa87_signature_from_other_key_panics() {
     let env = setup();
-    let signer = MlDsa65TestSigner::generate(SignerRole::Admin);
-    let other = MlDsa65TestSigner::generate(SignerRole::Admin);
+    let signer = MlDsa87TestSigner::generate(SignerRole::Admin);
+    let other = MlDsa87TestSigner::generate(SignerRole::Admin);
     let payload = payload_hash(&env);
     let (_, proof) = other.sign(&env, &payload.to_bytes());
 
-    let _ = MlDsa65Signer::new(signer.public_key(&env)).verify(&env, &payload, &proof);
+    let _ = MlDsa87Signer::new(signer.public_key(&env)).verify(&env, &payload, &proof);
 }
 
 #[test]
 #[should_panic(expected = "Error(Crypto, InvalidInput)")]
-fn test_ml_dsa65_tampered_signature_panics() {
+fn test_ml_dsa87_tampered_signature_panics() {
     let env = setup();
-    let signer = MlDsa65TestSigner::generate(SignerRole::Admin);
+    let signer = MlDsa87TestSigner::generate(SignerRole::Admin);
     let payload = payload_hash(&env);
     let (_, proof) = signer.sign(&env, &payload.to_bytes());
-    let SignerProof::MlDsa65(signature) = proof else {
+    let SignerProof::MlDsa87(signature) = proof else {
         unreachable!()
     };
     let mut bytes = signature.to_array();
     bytes[0] ^= 0x01;
-    let tampered = SignerProof::MlDsa65(BytesN::from_array(&env, &bytes));
+    let tampered = SignerProof::MlDsa87(BytesN::from_array(&env, &bytes));
 
-    let _ = MlDsa65Signer::new(signer.public_key(&env)).verify(&env, &payload, &tampered);
+    let _ = MlDsa87Signer::new(signer.public_key(&env)).verify(&env, &payload, &tampered);
 }
 
 #[test]
-fn test_ml_dsa65_wrong_proof_type_rejected() {
+fn test_ml_dsa87_wrong_proof_type_rejected() {
     let env = setup();
-    let ml_dsa = MlDsa65TestSigner::generate(SignerRole::Admin);
+    let ml_dsa = MlDsa87TestSigner::generate(SignerRole::Admin);
     let ed25519 = Ed25519TestSigner::generate(SignerRole::Admin);
     let payload = payload_hash(&env);
 
@@ -94,7 +94,7 @@ fn test_ml_dsa65_wrong_proof_type_rejected() {
         ),
         (
             ed25519.into_signer(&env),
-            SignerProof::MlDsa65(BytesN::random(&env)),
+            SignerProof::MlDsa87(BytesN::random(&env)),
         ),
     ];
     for (signer, proof) in cases {
@@ -104,20 +104,20 @@ fn test_ml_dsa65_wrong_proof_type_rejected() {
 }
 
 #[test]
-fn test_ml_dsa65_signer_key_is_sha256_of_public_key() {
+fn test_ml_dsa87_signer_key_is_sha256_of_public_key() {
     let env = setup();
-    let public_key = MlDsa65TestSigner::generate(SignerRole::Admin).public_key(&env);
+    let public_key = MlDsa87TestSigner::generate(SignerRole::Admin).public_key(&env);
     let expected: [u8; 32] = Sha256::digest(public_key.to_array()).into();
 
-    let key: SignerKey = MlDsa65Signer::new(public_key).into();
+    let key: SignerKey = MlDsa87Signer::new(public_key).into();
 
-    assert_eq!(key, SignerKey::MlDsa65(BytesN::from_array(&env, &expected)));
+    assert_eq!(key, SignerKey::MlDsa87(BytesN::from_array(&env, &expected)));
 }
 
 #[test]
-fn test_ml_dsa65_end_to_end_auth() {
+fn test_ml_dsa87_end_to_end_auth() {
     let env = setup();
-    let signer = MlDsa65TestSigner::generate(SignerRole::Admin);
+    let signer = MlDsa87TestSigner::generate(SignerRole::Admin);
     let contract_id = env.register(
         SmartAccount,
         (
@@ -138,9 +138,9 @@ fn test_ml_dsa65_end_to_end_auth() {
 }
 
 #[test]
-fn test_ml_dsa65_unknown_key_id_rejected() {
+fn test_ml_dsa87_unknown_key_id_rejected() {
     let env = setup();
-    let signer = MlDsa65TestSigner::generate(SignerRole::Admin);
+    let signer = MlDsa87TestSigner::generate(SignerRole::Admin);
     let contract_id = env.register(
         SmartAccount,
         (
@@ -150,7 +150,7 @@ fn test_ml_dsa65_unknown_key_id_rejected() {
     );
     let payload = BytesN::random(&env);
     let (_, proof) = signer.sign(&env, &payload);
-    let unknown_key = SignerKey::MlDsa65(BytesN::random(&env));
+    let unknown_key = SignerKey::MlDsa87(BytesN::random(&env));
 
     let result = check_auth(
         &env,
@@ -166,18 +166,18 @@ struct HybridAccount {
     contract_id: Address,
     multisig_key: SignerKey,
     classic: Ed25519TestSigner,
-    post_quantum: MlDsa65TestSigner,
+    post_quantum: MlDsa87TestSigner,
 }
 
 fn register_hybrid_account(env: &Env) -> HybridAccount {
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let classic = Ed25519TestSigner::generate(SignerRole::Admin);
-    let post_quantum = MlDsa65TestSigner::generate(SignerRole::Admin);
+    let post_quantum = MlDsa87TestSigner::generate(SignerRole::Admin);
     let id = BytesN::random(env);
     let members = vec![
         env,
         MultisigMember::Ed25519(Ed25519Signer::new(classic.public_key(env))),
-        MultisigMember::MlDsa65(MlDsa65Signer::new(post_quantum.public_key(env))),
+        MultisigMember::MlDsa87(MlDsa87Signer::new(post_quantum.public_key(env))),
     ];
     let multisig = Signer::Multisig(
         MultisigSigner::new(id.clone(), members, 2),
@@ -245,15 +245,15 @@ fn test_hybrid_multisig_one_member_sign_rejected() {
 
 #[test]
 #[should_panic(expected = "Error(Contract, #49)")]
-fn test_multisig_duplicate_ml_dsa65_member_rejected() {
+fn test_multisig_duplicate_ml_dsa87_member_rejected() {
     let env = setup();
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let member =
-        MlDsa65Signer::new(MlDsa65TestSigner::generate(SignerRole::Admin).public_key(&env));
+        MlDsa87Signer::new(MlDsa87TestSigner::generate(SignerRole::Admin).public_key(&env));
     let members = vec![
         &env,
-        MultisigMember::MlDsa65(member.clone()),
-        MultisigMember::MlDsa65(member),
+        MultisigMember::MlDsa87(member.clone()),
+        MultisigMember::MlDsa87(member),
     ];
     let multisig = Signer::Multisig(
         MultisigSigner::new(BytesN::random(&env), members, 2),
