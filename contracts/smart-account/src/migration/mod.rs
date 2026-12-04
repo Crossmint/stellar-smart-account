@@ -17,6 +17,9 @@ use v1_to_v2::{migrate_v1_to_v2, V1ToV2MigrationData};
 #[derive(Clone, Debug, PartialEq)]
 pub enum MigrationData {
     V1ToV2(V1ToV2MigrationData),
+    V2ToV3,
+    /// Completes an upgrade that keeps the stored version. Changes no data.
+    None,
 }
 
 /// Reads the current contract version from instance storage.
@@ -45,6 +48,8 @@ pub fn run_migration(env: &Env, data: &MigrationData) {
 
     let result = match (version, data) {
         (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
+        (2, MigrationData::V2ToV3) => Ok(()),
+        (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
         _ => panic_with_error!(env, Error::MigrationVersionMismatch),
     };
 

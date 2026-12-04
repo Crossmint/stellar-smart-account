@@ -1,8 +1,9 @@
-//! Tests for upgrading from v1.0.0 to v2 and migrating on-chain state.
+//! Tests for contract upgrades and migrations of on-chain state.
 //!
 //! These tests use pre-built WASM binaries:
 //! - v1: from the v1.0.0 GitHub release (optimized)
-//! - v2: built from the current source code
+//! - v2: built from the source at #123
+//! - v3: built from the source with the ML-DSA-65 and ML-DSA-87 signers
 
 extern crate alloc;
 extern crate std;
@@ -16,8 +17,11 @@ use soroban_sdk::{
 use crate::account::SmartAccount;
 use crate::auth::proof::{SignatureProofs, SignerProof};
 use crate::error::Error;
+use crate::migration::v1_to_v2::V1ToV2MigrationData;
+use crate::migration::v1_types::V1SignerKey;
+use crate::migration::{get_contract_version, set_contract_version, MigrationData};
 use crate::tests::test_utils::{get_token_auth_context, Ed25519TestSigner, TestSignerTrait as _};
-use smart_account_interfaces::SignerRole;
+use smart_account_interfaces::{Signer, SignerKey, SignerRole, SmartAccountInterface as _};
 use upgradeable::SmartAccountUpgradeableMigratable;
 
 // A minimal external-policy contract so the v1 constructor's `on_add` call succeeds.
@@ -52,6 +56,12 @@ mod v2 {
     #![allow(unused)]
     use soroban_sdk::auth::Context;
     soroban_sdk::contractimport!(file = "testdata/smart_account_v2.wasm");
+}
+
+// Import v3 WASM — generates v3::WASM, v3::Client, and v3-era types
+mod v3 {
+    #![allow(unused)]
+    soroban_sdk::contractimport!(file = "testdata/smart_account_v3.wasm");
 }
 
 // ============================================================================
@@ -130,6 +140,12 @@ fn deploy_v1_with_secp256r1_signer(
 fn upload_v2_wasm(env: &Env) -> BytesN<32> {
     env.deployer()
         .upload_contract_wasm(Bytes::from_slice(env, v2::WASM))
+}
+
+/// Upload v3 WASM and return its hash.
+fn upload_v3_wasm(env: &Env) -> BytesN<32> {
+    env.deployer()
+        .upload_contract_wasm(Bytes::from_slice(env, v3::WASM))
 }
 
 /// Creates a Context::Contract representing a call to `upgrade(new_wasm_hash)` on the
@@ -399,15 +415,74 @@ fn test_upgrade_allowed_again_after_migration_completes() {
 
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, v2_hash.clone());
-        // migrate() clears the flag via complete_migration; call it directly
-        // rather than running the v1→v2 data migration against v2-shaped storage.
-        upgradeable::complete_migration(&env);
+        <SmartAccount as SmartAccountUpgradeableMigratable>::migrate(&env, MigrationData::None);
     });
 
     // With no migration pending, a follow-up upgrade must be accepted
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, v2_hash.clone());
     });
+}
+
+// ============================================================================
+// Test: Upgrade, migrate, and upgrade again with real WASM
+// ============================================================================
+
+#[test]
+fn test_v2_account_can_upgrade_to_v3_and_upgrade_again() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let pk = BytesN::from_array(&env, &generate_ed25519_keypair().verifying_key().to_bytes());
+    let admin = v2::Signer::Ed25519(v2::Ed25519Signer { public_key: pk }, v2::SignerRole::Admin);
+    let contract_id = env.register(v2::WASM, (vec![&env, admin], Vec::<Address>::new(&env)));
+    let v3_hash = upload_v3_wasm(&env);
+
+    // The v2.0.0 code runs this call and sets MIGRATING
+    v2::Client::new(&env, &contract_id).upgrade(&v3_hash);
+
+    let v3_client = v3::Client::new(&env, &contract_id);
+    assert_eq!(
+        v3_client.try_migrate(&v3::MigrationData::V2ToV3),
+        Ok(Ok(()))
+    );
+    assert_eq!(v3_client.try_upgrade(&v3_hash), Ok(Ok(())));
+}
+
+#[test]
+fn test_v3_account_can_migrate_and_upgrade_again_after_upgrade() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Ed25519TestSigner::generate(SignerRole::Admin);
+    let contract_id = env.register(
+        v3::WASM,
+        (
+            vec![&env, admin.into_signer(&env)],
+            Vec::<Address>::new(&env),
+        ),
+    );
+    let v3_hash = upload_v3_wasm(&env);
+
+    let v3_client = v3::Client::new(&env, &contract_id);
+    v3_client.upgrade(&v3_hash);
+    assert_eq!(v3_client.try_migrate(&v3::MigrationData::None), Ok(Ok(())));
+    assert_eq!(v3_client.try_upgrade(&v3_hash), Ok(Ok(())));
+}
+
+#[test]
+fn test_v1_account_cannot_skip_data_migration_with_none() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (contract_id, _) = deploy_v1_with_ed25519_admin(&env);
+    v1::Client::new(&env, &contract_id).upgrade(&upload_v3_wasm(&env));
+
+    let v3_client = v3::Client::new(&env, &contract_id);
+    assert_eq!(
+        v3_client.try_migrate(&v3::MigrationData::None),
+        Err(Ok(Error::MigrationVersionMismatch.into()))
+    );
 }
 
 // ============================================================================
@@ -1246,4 +1321,114 @@ fn test_migrate_rejects_partial_admin_migration() {
         expected_signer_count: 1,
         expected_admin_count: 2,
     }));
+}
+
+fn register_account_at_version(env: &Env, version: u32) -> Address {
+    let admin = Ed25519TestSigner::generate(SignerRole::Admin);
+    let contract_id = env.register(
+        SmartAccount,
+        (vec![env, admin.into_signer(env)], Vec::<Address>::new(env)),
+    );
+    env.as_contract(&contract_id, || set_contract_version(env, version));
+    contract_id
+}
+
+fn upgrade_and_migrate_natively(env: &Env, contract_id: &Address, data: MigrationData) {
+    let wasm_hash = upload_v2_wasm(env);
+    env.as_contract(contract_id, || {
+        <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(env, wasm_hash);
+    });
+    env.as_contract(contract_id, || {
+        <SmartAccount as SmartAccountUpgradeableMigratable>::migrate(env, data);
+    });
+}
+
+#[test]
+fn test_new_account_starts_at_version_3() {
+    let env = Env::default();
+    let admin = Ed25519TestSigner::generate(SignerRole::Admin);
+    let contract_id = env.register(
+        SmartAccount,
+        (
+            vec![&env, admin.into_signer(&env)],
+            Vec::<Address>::new(&env),
+        ),
+    );
+
+    let version = env.as_contract(&contract_id, || get_contract_version(&env));
+
+    assert_eq!(version, 3);
+}
+
+#[test]
+fn test_migrate_v2_to_v3_completes_and_allows_next_upgrade() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = register_account_at_version(&env, 2);
+
+    upgrade_and_migrate_natively(&env, &contract_id, MigrationData::V2ToV3);
+
+    let version = env.as_contract(&contract_id, || get_contract_version(&env));
+    assert_eq!(version, 3);
+    let wasm_hash = upload_v2_wasm(&env);
+    env.as_contract(&contract_id, || {
+        <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, wasm_hash);
+    });
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1101)")]
+fn test_migrate_v2_to_v3_on_v1_account_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = register_account_at_version(&env, 1);
+
+    upgrade_and_migrate_natively(&env, &contract_id, MigrationData::V2ToV3);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1101)")]
+fn test_migrate_v1_to_v2_on_v2_account_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = register_account_at_version(&env, 2);
+
+    upgrade_and_migrate_natively(
+        &env,
+        &contract_id,
+        MigrationData::V1ToV2(V1ToV2MigrationData {
+            signers_to_migrate: vec![&env],
+            expected_signer_count: 0,
+            expected_admin_count: 1,
+        }),
+    );
+}
+
+#[test]
+fn test_migrate_v1_account_lands_on_version_3() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (contract_id, keypair) = deploy_v1_with_ed25519_admin(&env);
+    let pk = BytesN::from_array(&env, &keypair.verifying_key().to_bytes());
+    v1::Client::new(&env, &contract_id).upgrade(&upload_v2_wasm(&env));
+
+    env.as_contract(&contract_id, || {
+        <SmartAccount as SmartAccountUpgradeableMigratable>::migrate(
+            &env,
+            MigrationData::V1ToV2(V1ToV2MigrationData {
+                signers_to_migrate: vec![&env, V1SignerKey::Ed25519(pk.clone())],
+                expected_signer_count: 1,
+                expected_admin_count: 1,
+            }),
+        );
+    });
+
+    let (version, signer) = env.as_contract(&contract_id, || {
+        (
+            get_contract_version(&env),
+            SmartAccount::get_signer(&env, SignerKey::Ed25519(pk)),
+        )
+    });
+    assert_eq!(version, 3);
+    assert!(matches!(signer, Ok(Signer::Ed25519(_, SignerRole::Admin))));
 }
