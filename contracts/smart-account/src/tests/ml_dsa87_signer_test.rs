@@ -87,10 +87,14 @@ fn test_ml_dsa87_wrong_proof_type_rejected() {
     let ed25519 = Ed25519TestSigner::generate(SignerRole::Admin);
     let payload = payload_hash(&env);
 
-    let cases: [(Signer, SignerProof); 2] = [
+    let cases: [(Signer, SignerProof); 3] = [
         (
             ml_dsa.into_signer(&env),
             SignerProof::Ed25519(BytesN::random(&env)),
+        ),
+        (
+            ml_dsa.into_signer(&env),
+            SignerProof::MlDsa65(BytesN::random(&env)),
         ),
         (
             ed25519.into_signer(&env),
