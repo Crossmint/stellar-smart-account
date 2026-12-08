@@ -297,6 +297,28 @@ Run from the repository root, with Rust and Stellar CLI 30.0.1. Step 1 asks the 
 | `PAUSER_ACCOUNT` | the pauser account's contract id: the registry owner, the delegate in paused auth entries, and what `required_cosigner` returns |
 | `REGISTRY` | the registry's contract id: `PauseConfig.registry` for new wallets and for `V2ToV4` / `V3ToV4` |
 
+## Run the demo on testnet
+
+After the deploy, from the repository root:
+
+```bash
+FEE_PAYER_SECRET=$(stellar keys secret kill-switch-deployer) cargo run -p kill-switch-poc -- demo
+```
+
+The tool (`scripts/kill-switch-poc`) reads `testnet.env` and `pauser-key.env`, creates a new version 4 wallet with an Ed25519 admin made in memory, funds it with 10 XLM from the fee payer, and runs scenario steps 2 to 9 with 0.1 XLM transfers. For each step it prints the result, the transaction hash and the fee charged, and it stops at the first unexpected result. It never prints the seed or the secret.
+
+A refused transfer is still sent to the network, with the footprint of the co-signed simulation, so the refusal happens on-chain: the transaction fails and its fee is charged. The output also says when simulation refused it first with `#120`.
+
+Single registry writes, signed by the pauser's ML-DSA key:
+
+```bash
+FEE_PAYER_SECRET=$(stellar keys secret kill-switch-deployer) cargo run -p kill-switch-poc -- pause --scope wallet --wallet <C...>
+```
+
+`--scope` takes `global`, `project` (with `--project-key <64 hex>`) or `wallet` (with `--wallet <C...>`). `unpause` takes the same options. `release --wallet <C...>` and `unrelease --wallet <C...>` set and remove the release from the global pause.
+
+`cargo test -p kill-switch-poc` passes the tool's auth entries and argument encodings through the Wasm files on the test host. The RPC calls, the transaction envelope, the fees and the footprint are checked only on testnet.
+
 ## Not checked
 
 `contracts/smart-account/testdata/smart_account_v2.wasm` (sha256 `ceab56d1d6ff71fa089e05c8c1882b88c099aa5962b049344e032f77506fa0fc`) is built from the same contract source as tag `v2.0.0`: no contract changes between `37de033` and `v2.0.0`. Whether its hash equals the 2.0.0 release Wasm is not checked; that needs the release tarball.

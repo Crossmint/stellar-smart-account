@@ -12,6 +12,7 @@ members = [
   "contracts/storage",
   "contracts/testing/hello-world",
   "contracts/upgradeable",
+  "scripts/kill-switch-poc",
   "scripts/upgrade-wallet",
 ]
 
