@@ -360,13 +360,13 @@ fn test_constructor_stores_pause_config() {
 type MigrationPath = (LegacyWasm, fn(PauseConfig) -> MigrationData);
 
 #[derive(Clone, Copy, Debug)]
-enum LegacyWasm {
+pub(super) enum LegacyWasm {
     V2,
     V3,
 }
 
 impl LegacyWasm {
-    fn deploy(self, env: &Env, owner: &Ed25519TestSigner) -> Address {
+    pub(super) fn deploy(self, env: &Env, owner: &Ed25519TestSigner) -> Address {
         match self {
             LegacyWasm::V2 => {
                 let ed25519 = v2::Ed25519Signer {
