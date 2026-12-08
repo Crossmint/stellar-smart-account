@@ -59,7 +59,7 @@ mod v2 {
 }
 
 // Import v3 WASM — generates v3::WASM, v3::Client, and v3-era types
-mod v3 {
+pub(super) mod v3 {
     #![allow(unused)]
     soroban_sdk::contractimport!(file = "testdata/smart_account_v3.wasm");
 }

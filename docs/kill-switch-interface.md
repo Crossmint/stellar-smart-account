@@ -1,0 +1,219 @@
+# Kill switch interface (PoC, testnet only)
+
+Status: draft for the lead's review. Wasm hashes, bindings and costs are added in later steps (see the last section).
+
+## How a paused operation is authorized
+
+1. A version 4 wallet checks its own signers, as version 3 does.
+2. It calls `required_cosigner(wallet, project_key)` on the registry.
+3. `None`: the operation is authorized. `Some(pauser)`: the auth entry must carry the pauser account as a delegate. The wallet calls `env.custom_account().delegate_auth(&pauser)` (CAP-71), and the host runs the pauser account's `__check_auth` with the same payload and contexts.
+
+Proof on the test host: `contracts/smart-account/src/tests/delegated_cosign_test.rs`. The pauser account there is `contracts/smart-account/testdata/smart_account_v3.wasm` with one ML-DSA-65 admin.
+
+Testnet reported protocol version 30 on 2026-12-07 (ledger 6133540). Delegation needs protocol 27 or later.
+
+## PausableRegistry
+
+New crate `contracts/pausable-registry`. The trait `PausableRegistryInterface` and its client `PausableRegistryClient` live in `contracts/smart-account-interfaces`.
+
+| Function | Arguments | Returns | Approval |
+| --- | --- | --- | --- |
+| `__constructor` | `owner: Address` | | none |
+| `set_global_pause` | `paused: bool` | | owner |
+| `set_project_pause` | `project_key: BytesN<32>, paused: bool` | | owner |
+| `set_wallet_pause` | `wallet: Address, paused: bool` | | owner |
+| `set_wallet_release` | `wallet: Address, released: bool` | | owner |
+| `required_cosigner` | `wallet: Address, project_key: BytesN<32>` | `Option<Address>` | none |
+| `owner` | | `Address` | none |
+
+Rules:
+
+- A wallet is paused when its wallet flag is set, or its project flag is set, or the global flag is set and the wallet is not released.
+- `required_cosigner` returns `Some(owner)` when the wallet is paused and `None` otherwise.
+- The owner is the pauser account. It approves the registry writes and co-signs paused operations.
+- Writes can be repeated with the same value. Setting `false` deletes the entry.
+- The registry has no error codes. A write without the owner's approval fails with the host error `Error(Auth, InvalidAction)`.
+- `project_key` is keccak256 of the UTF-8 bytes of the project id. The contracts never hash it. The API passes the same 32 bytes to the wallet and to the registry.
+
+Storage, keys of the `contracttype` enum `RegistryKey`:
+
+| Key | Storage | Value |
+| --- | --- | --- |
+| `Owner` | instance | `Address` |
+| `GlobalPause` | instance | `bool`, absent means `false` |
+| `ProjectPause(BytesN<32>)` | persistent | `true`, absent when not set |
+| `WalletPause(Address)` | persistent | `true`, absent when not set |
+| `WalletRelease(Address)` | persistent | `true`, absent when not set |
+
+A key encodes as an `ScVal::Vec`, for example `[Symbol("WalletPause"), Address(<wallet>)]`. Writes and reads extend the instance and every present flag to 30 days when it has less than 7 days left, as the wallet does (`contracts/smart-account/src/config.rs:9-12`).
+
+`required_cosigner` reads all three persistent keys every time, set or not. So the footprint of a wallet operation does not change with the pause state.
+
+Events:
+
+| Topics | Data |
+| --- | --- |
+| `["pause", "global"]` | `{ paused: bool }` |
+| `["pause", "project"]` | `{ project_key: BytesN<32>, paused: bool }` |
+| `["pause", "wallet"]` | `{ wallet: Address, paused: bool }` |
+| `["pause", "release"]` | `{ wallet: Address, released: bool }` |
+
+## Wallet version 4
+
+Changes against version 3:
+
+| What | Value |
+| --- | --- |
+| `CURRENT_CONTRACT_VERSION` | `4` |
+| New instance key | `symbol_short!("pause_cfg")` holding `PauseConfig` |
+| New error | `WalletPaused = 120` |
+| New view | `get_pause_config() -> Option<PauseConfig>` |
+| Constructor | third argument `pause_config: Option<PauseConfig>` |
+| Migration data | new variants `V2ToV4(PauseConfig)` and `V3ToV4(PauseConfig)` |
+
+`PauseConfig` lives in `contracts/smart-account-interfaces`:
+
+```rust
+#[contracttype]
+pub struct PauseConfig {
+    pub registry: Address,
+    pub project_key: BytesN<32>,
+}
+```
+
+It encodes as `ScVal::Map { "project_key": Bytes(32), "registry": Address }`, with the keys sorted.
+
+The check in `__check_auth` (`contracts/smart-account/src/account.rs:582`) runs after the signer check:
+
+```rust
+Authorizer::check(&env, signature_payload, &auth_payloads, &auth_contexts)?;
+Self::require_pause_cosigner(&env)?; // new
+Authorizer::call_plugins_on_auth(&env, &auth_contexts)?;
+```
+
+| State | Result |
+| --- | --- |
+| No `pause_cfg` stored | no registry call, same as version 3 |
+| Registry returns `None` | same as version 3 |
+| Registry returns `Some(cosigner)`, no delegate with that address | `Err(WalletPaused)`, `#120` |
+| Registry returns `Some(cosigner)`, delegate present | host runs the pauser account's `__check_auth`; a bad co-signature fails with the host's crypto error |
+| Registry call fails | auth fails; the wallet does not use a `try_` call |
+
+A wallet has no `pause_cfg` when it was created with `None`, or between its `upgrade` and `migrate` calls.
+
+`pause_cfg` is written once, by the constructor or by `migrate`. There is no setter. A second write fails with `StorageEntryAlreadyExists` (`#11`).
+
+A refused paused operation fails as a transaction with `Error(Auth, InvalidAction)`. The diagnostic events of a simulation in enforcing mode show the wallet's `Error(Contract, #120)`.
+
+### New wallet on version 4
+
+```rust
+fn __constructor(
+    env: Env,
+    signers: Vec<Signer>,
+    plugins: Vec<Address>,
+    pause_config: Option<PauseConfig>,
+);
+```
+
+The factory call does not change: `ContractDeploymentArgs { wasm_hash: <v4 hash>, salt, constructor_args: [signers, plugins, pause_config] }`. `None` encodes as `ScVal::Void`.
+
+The factory hashes every constructor argument into the salt (`contracts/contract-factory/src/lib.rs:44-60`). So the wallet address depends on the registry address and the project key. Address precomputation must pass the same three arguments.
+
+### Upgrade from 2.0.0 or 3
+
+Two calls, as today. Both need the wallet's signers.
+
+1. `upgrade(new_wasm_hash: BytesN<32>)` with the version 4 hash.
+2. `migrate(migration_data: MigrationData)`:
+
+| Stored version | Wallet | `migration_data` |
+| --- | --- | --- |
+| 2 | 2.0.0 | `V2ToV4(PauseConfig)` |
+| 3 | version 3 | `V3ToV4(PauseConfig)` |
+
+`V3ToV4` encodes as `ScVal::Vec [Symbol("V3ToV4"), Map { "project_key": ..., "registry": ... }]`. Any other pair of stored version and variant fails with `MigrationVersionMismatch` (`#1101`).
+
+Between the two calls the wallet runs version 4 code with no `pause_cfg`. So `migrate` needs no co-signature.
+
+The existing variants `V1ToV2`, `V2ToV3` and `None` stay. On version 4 code, `V1ToV2` and `V2ToV3` land on version 4 with no `pause_cfg`, and that wallet can never get one. The API must not send them to version 4.
+
+## Auth entries the API builds
+
+Not paused: no change. Credentials `SOROBAN_CREDENTIALS_ADDRESS`, payload preimage `ENVELOPE_TYPE_SOROBAN_AUTHORIZATION`.
+
+Paused:
+
+```text
+SorobanAuthorizationEntry {
+  credentials: SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES {
+    addressCredentials: {
+      address: <wallet>, nonce, signatureExpirationLedger,
+      signature: SignatureProofs { <wallet signer key>: <proof> }
+    },
+    delegates: [{
+      address: <pauser account>,
+      signature: SignatureProofs { MlDsa65(sha256(pauser public key)): MlDsa65(<3309 bytes>) },
+      nestedDelegates: []
+    }]
+  },
+  rootInvocation: <same as today>
+}
+```
+
+The wallet's signers and the pauser key sign the same 32 bytes:
+
+```text
+sha256(XDR(HashIdPreimage ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS {
+  networkID, nonce, signatureExpirationLedger, address: <wallet>, invocation
+}))
+```
+
+The field order is the XDR order: `nonce` and `signatureExpirationLedger` come before `address`.
+
+Facts the proof test shows:
+
+- The host gives the delegate the wallet's payload and contexts. A co-signature is bound to one wallet, one nonce and one invocation.
+- A delegate that the wallet never calls is ignored. If a pause is lifted between build and submit, the paused-style entry still passes.
+- Without the delegate, the host fails with `delegated signer has not provided a signature`. Version 4 returns `#120` before it gets there.
+
+Signing and encoding:
+
+- ML-DSA-65 is pure ML-DSA (FIPS 204) with an empty context string. The message is the 32-byte payload itself (`contracts/smart-account/src/auth/signers/ml_dsa65.rs:11-16`).
+- The host requires delegates sorted by address, with no duplicates. One delegate meets that.
+- The JS SDK must know the protocol 27 XDR arms `SOROBAN_CREDENTIALS_ADDRESS_WITH_DELEGATES` and `ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS`.
+
+Simulation: recording mode does not run a contract account's `__check_auth` (soroban-env-host 30.0.1, `src/auth.rs:2835`) and does not support delegation (`src/auth.rs:502`). So the read footprint must come from a simulation in enforcing mode with the signed entry, or be added by hand:
+
+| When | Extra read entries |
+| --- | --- |
+| Every operation of a version 4 wallet with `pause_cfg` | registry instance, registry code, `WalletPause(wallet)`, `ProjectPause(project_key)`, `WalletRelease(wallet)` |
+| Paused | pauser account instance, pauser account code, its signer entry `SignerKey::MlDsa65(sha256(public key))`, its `admin_cnt` |
+
+## Pauser account
+
+- Version 3 Wasm, `contracts/smart-account/testdata/smart_account_v3.wasm`, sha256 `c2f8b7db8b19a37c182bd026a8ca947ddfc0f485f66f749e9f864f8c91b9fbbb`.
+- Constructor arguments: `signers: [Signer::MlDsa65(MlDsa65Signer { public_key: BytesN<1952> }, SignerRole::Admin)]`, `plugins: []`.
+- It owns the registry. Registry writes are normal calls that the pauser account authorizes with a `SOROBAN_CREDENTIALS_ADDRESS` entry.
+- Its admin signer approves any context (`contracts/smart-account/src/auth/permissions.rs:84-85`). The API's approver decides which paused operations get a co-signature.
+
+## Known limits
+
+- A wallet that is not paused can upgrade to a Wasm without the check, with its own signers only. The kill switch binds only while the wallet is paused.
+- `migrate` takes the registry address and the project key from the caller. The wallet does not check them.
+- Wallets that have not upgraded to version 4 are not affected (scenario 5).
+
+## Open decisions for the lead
+
+1. The constructor gets a third argument. The 105 calls that register the wallet in `contracts/smart-account/src/tests/` change with it. No other way gives a new wallet the values at creation.
+2. The co-signer is the registry owner, one address. The other option is a separate co-signer field.
+3. The registry has no upgrade function. Wallets store its address once, so a broken registry needs a new wallet version. The other option is an `upgrade` that only the owner can call.
+4. `V1ToV2` and `V2ToV3` on version 4: keep them (recommended, smallest change) or reject them.
+5. Flags as persistent entries (recommended, one entry per paused wallet) or as maps in instance storage (one entry that grows with every paused wallet and loads on every operation).
+
+## Filled in later steps
+
+- sha256 of the version 4 and registry Wasm files (step 8).
+- Path of the TypeScript bindings (step 8).
+- CPU instructions and fees for scenario 10 (step 7).
+- `contracts/smart-account/testdata/smart_account_v2.wasm` (sha256 `ceab56d1d6ff71fa089e05c8c1882b88c099aa5962b049344e032f77506fa0fc`) is built from the same contract source as tag `v2.0.0`: no contract changes between `37de033` and `v2.0.0`. Whether its hash equals the 2.0.0 release Wasm is not checked; that needs the release tarball.
