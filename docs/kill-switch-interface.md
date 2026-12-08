@@ -66,7 +66,7 @@ Changes against version 3:
 | --- | --- |
 | `CURRENT_CONTRACT_VERSION` | `4` |
 | New instance key | `symbol_short!("pause_cfg")` holding `PauseConfig` |
-| New error | `WalletPaused = 120` |
+| New errors | `WalletPaused = 120`, `PauseRegistryUnreachable = 121` |
 | New view | `get_pause_config() -> Option<PauseConfig>` |
 | Constructor | third argument `pause_config: Option<PauseConfig>` |
 | Migration data | new variants `V2ToV4(PauseConfig)` and `V3ToV4(PauseConfig)` |
@@ -103,6 +103,8 @@ A wallet has no `pause_cfg` when it was created with `None`, or between its `upg
 
 `pause_cfg` is written once, by the constructor or by `migrate`. There is no setter. A second write fails with `StorageEntryAlreadyExists` (`#11`).
 
+Before it writes `pause_cfg`, the wallet calls `required_cosigner(wallet, project_key)` once through the `try_` client. If the registry does not answer, creation or `migrate` fails with `PauseRegistryUnreachable` (`#121`) and nothing is written. A registry that answers "paused" is accepted. Without this check, a wrong registry address would block every later operation, `upgrade` included.
+
 A refused paused operation fails as a transaction with `Error(Auth, InvalidAction)`. The diagnostic events of a simulation in enforcing mode show the wallet's `Error(Contract, #120)`.
 
 ### New wallet on version 4
@@ -134,7 +136,7 @@ Two calls, as today. Both need the wallet's signers.
 
 `V3ToV4` encodes as `ScVal::Vec [Symbol("V3ToV4"), Map { "project_key": ..., "registry": ... }]`. Any other pair of stored version and variant fails with `MigrationVersionMismatch` (`#1101`).
 
-Between the two calls the wallet runs version 4 code with no `pause_cfg`. So `migrate` needs no co-signature.
+Between the two calls the wallet runs version 4 code with no `pause_cfg`. So `migrate` needs no co-signature. A `migrate` refused with `#121` changes nothing, and a second `migrate` with a working registry succeeds.
 
 The existing variants `V1ToV2`, `V2ToV3` and `None` stay. On version 4 code, `V1ToV2` and `V2ToV3` land on version 4 with no `pause_cfg`, and that wallet can never get one. The API must not send them to version 4.
 
@@ -194,7 +196,7 @@ Simulation: recording mode does not run a contract account's `__check_auth` (sor
 
 | When | Extra read entries |
 | --- | --- |
-| Every operation of a version 4 wallet with `pause_cfg` | registry instance, registry code, `WalletPause(wallet)`, `ProjectPause(project_key)`, `WalletRelease(wallet)` |
+| Every operation of a version 4 wallet with `pause_cfg`, and creation or `migrate` with a pause config | registry instance, registry code, `WalletPause(wallet)`, `ProjectPause(project_key)`, `WalletRelease(wallet)` |
 | Paused | pauser account instance, pauser account code, its signer entry `SignerKey::MlDsa65(sha256(public key))`, its `admin_cnt` |
 
 ## Pauser account
@@ -220,11 +222,11 @@ Simulation: recording mode does not run a contract account's `__check_auth` (sor
 
 ## Artifacts
 
-Built from commit `a7fcd67` with `stellar contract build --package <name>` (Stellar CLI 30.0.1, rustc 1.100.1, soroban-sdk 30.0.0). `--optimize` gives the same bytes.
+Version 4 is built from commit `b675abd`, the registry from `a7fcd67` (its Wasm did not change), with `stellar contract build --package <name>` (Stellar CLI 30.0.1, rustc 1.100.1, soroban-sdk 30.0.0). `--optimize` gives the same bytes.
 
 | File | sha256 | Bytes |
 | --- | --- | --- |
-| `deploy/kill-switch-poc/wasm/smart_account_v4.wasm` | `55f818bd112f13a3e85e131bad10178f1d9624194af9b34e446e8fe681fcc539` | 56,319 |
+| `deploy/kill-switch-poc/wasm/smart_account_v4.wasm` | `0c71792a7989ba0a8a20404cb0fbf1bb2cf0ed6ae2c2664d03bc3fd0f2ed39d3` | 56,615 |
 | `deploy/kill-switch-poc/wasm/pausable_registry.wasm` | `6cee0f02ccfaab9fd02440bef2bb151d73714497b269c5f63e44cfdf342bbe2e` | 3,435 |
 | `contracts/smart-account/testdata/smart_account_v3.wasm` (pauser account, built by the lead) | `c2f8b7db8b19a37c182bd026a8ca947ddfc0f485f66f749e9f864f8c91b9fbbb` | 55,427 |
 
@@ -247,17 +249,18 @@ Measured on the test host with the Wasm files above: `cargo test -p smart-accoun
 
 | Operation | CPU instructions | Read entries | Write entries | Fee (stroops) | Of which rent |
 | --- | --- | --- | --- | --- | --- |
-| Transfer, version 3 wallet | 1,775,398 | 8 | 3 | 1,141,753 | 1,122,542 |
-| Transfer, version 4 not paused | 2,229,167 | 13 | 3 | 1,142,071 | 1,122,542 |
-| Transfer, version 4 paused, co-signed | 5,695,463 | 17 | 3 | 1,144,497 | 1,122,542 |
+| Transfer, version 3 wallet | 1,770,039 | 8 | 3 | 1,141,750 | 1,122,542 |
+| Transfer, version 4 not paused | 2,217,558 | 13 | 3 | 1,142,063 | 1,122,542 |
+| Transfer, version 4 paused, co-signed | 5,695,917 | 17 | 3 | 1,144,498 | 1,122,542 |
 | Pause one wallet | 3,886,654 | 8 | 2 | 697,004 | 682,542 |
 | Unpause one wallet | 3,858,678 | 8 | 2 | 14,327 | 0 |
 | Pause all wallets | 3,864,095 | 7 | 2 | 216,783 | 202,542 |
 | Upgrade version 3 to 4: `upgrade` | 2,231,831 | 6 | 2 | 156,689 | 142,542 |
-| Upgrade version 3 to 4: `migrate` | 2,318,645 | 5 | 2 | 756,759 | 742,542 |
+| Upgrade version 3 to 4: `migrate` | 2,730,123 | 10 | 2 | 757,047 | 742,542 |
 
 - The transfer rent is for the recipient's new balance entry. It is the same in the three transfer rows.
-- Without rent, the registry check adds 318 stroops and 0.45M instructions to a transfer. A paused, co-signed transfer adds 2,744 stroops and 3.9M instructions.
+- Without rent, the registry check adds 313 stroops and 0.45M instructions to a transfer. A paused, co-signed transfer adds 2,748 stroops and 3.9M instructions.
+- Inputs are random per run, so CPU numbers move by a few thousand instructions between runs.
 - The read entries grow by 5 for every version 4 operation and by 4 more when paused, as listed under "Simulation".
 
 ## Testnet deploy
