@@ -1,6 +1,6 @@
 # Kill switch interface (PoC, testnet only)
 
-Status: approved by the lead on 2026-12-07. The Wasm files and bindings are in the section "Artifacts". Costs (scenario 10) come later.
+Status: approved by the lead on 2026-12-07. The Wasm files and bindings are in "Artifacts", the scenario 10 numbers in "Costs".
 
 ## How a paused operation is authorized
 
@@ -237,7 +237,37 @@ Both Wasm files pass the tests in `contracts/smart-account/src/tests/pause_test.
 
 Version 3 was built with rustc 1.94.0. Rebuilt here with rustc 1.100.1, the same source gives `ffa5ce59417b9fb6884b3438b5c8d1e184c0979761dcf611488449f60b8a2e20`. To reproduce the version 4 hash, build with rustc 1.100.1.
 
-## Still to come
+## Scenario tests
 
-- CPU instructions and fees for scenario 10.
-- `contracts/smart-account/testdata/smart_account_v2.wasm` (sha256 `ceab56d1d6ff71fa089e05c8c1882b88c099aa5962b049344e032f77506fa0fc`) is built from the same contract source as tag `v2.0.0`: no contract changes between `37de033` and `v2.0.0`. Whether its hash equals the 2.0.0 release Wasm is not checked; that needs the release tarball.
+Scenarios 1 to 9 of the plan are one test each in `contracts/smart-account/src/tests/kill_switch_scenarios_test.rs`, with real Ed25519 and ML-DSA signatures. The pauser account signs the registry writes with its ML-DSA key.
+
+## Costs (scenario 10)
+
+Measured on the test host with the Wasm files above: `cargo test -p smart-account scenario_10 -- --ignored --nocapture`. Fees use the mainnet fee snapshot built into soroban-sdk 30 (2026-07-10), which overestimates rent on purpose. Testnet numbers will differ.
+
+| Operation | CPU instructions | Read entries | Write entries | Fee (stroops) | Of which rent |
+| --- | --- | --- | --- | --- | --- |
+| Transfer, version 3 wallet | 1,775,398 | 8 | 3 | 1,141,753 | 1,122,542 |
+| Transfer, version 4 not paused | 2,229,167 | 13 | 3 | 1,142,071 | 1,122,542 |
+| Transfer, version 4 paused, co-signed | 5,695,463 | 17 | 3 | 1,144,497 | 1,122,542 |
+| Pause one wallet | 3,886,654 | 8 | 2 | 697,004 | 682,542 |
+| Unpause one wallet | 3,858,678 | 8 | 2 | 14,327 | 0 |
+| Pause all wallets | 3,864,095 | 7 | 2 | 216,783 | 202,542 |
+| Upgrade version 3 to 4: `upgrade` | 2,231,831 | 6 | 2 | 156,689 | 142,542 |
+| Upgrade version 3 to 4: `migrate` | 2,318,645 | 5 | 2 | 756,759 | 742,542 |
+
+- The transfer rent is for the recipient's new balance entry. It is the same in the three transfer rows.
+- Without rent, the registry check adds 318 stroops and 0.45M instructions to a transfer. A paused, co-signed transfer adds 2,744 stroops and 3.9M instructions.
+- The read entries grow by 5 for every version 4 operation and by 4 more when paused, as listed under "Simulation".
+
+## Testnet deploy
+
+`deploy/kill-switch-poc/deploy-testnet.sh` uploads the version 3, version 4 and registry Wasm files, deploys the pauser account with `PAUSER_PUBLIC_KEY` as its only ML-DSA-65 admin, and deploys the registry owned by it. It prints the Wasm hashes and contract ids. It has not been run.
+
+```bash
+SOURCE=<funded stellar key name> PAUSER_PUBLIC_KEY=<hex of the 1952-byte public key> deploy/kill-switch-poc/deploy-testnet.sh
+```
+
+## Not checked
+
+`contracts/smart-account/testdata/smart_account_v2.wasm` (sha256 `ceab56d1d6ff71fa089e05c8c1882b88c099aa5962b049344e032f77506fa0fc`) is built from the same contract source as tag `v2.0.0`: no contract changes between `37de033` and `v2.0.0`. Whether its hash equals the 2.0.0 release Wasm is not checked; that needs the release tarball.
