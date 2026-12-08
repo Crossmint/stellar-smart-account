@@ -11,6 +11,7 @@ use smart_account_interfaces::{
     PausableRegistryClient, PauseConfig, SignerRole, SmartAccountClient,
 };
 use soroban_sdk::{
+    contract, contractimpl, symbol_short,
     testutils::{Address as _, BytesN as _},
     vec,
     xdr::{ScVal, SorobanDelegateSignature},
@@ -50,6 +51,25 @@ enum Delegate {
     Pauser,
     PauserOverOtherPayload,
     OtherAccount,
+}
+
+/// Answers "not paused" until `break_registry`, then fails every call.
+#[contract]
+pub struct BreakableRegistry;
+
+#[contractimpl]
+impl BreakableRegistry {
+    pub fn required_cosigner(env: Env, _wallet: Address, _key: BytesN<32>) -> Option<Address> {
+        let broken = env.storage().instance().has(&symbol_short!("broken"));
+        assert!(!broken, "registry broken");
+        None
+    }
+
+    pub fn break_registry(env: Env) {
+        env.storage()
+            .instance()
+            .set(&symbol_short!("broken"), &true);
+    }
 }
 
 fn register_registry(env: &Env, pauser: &Address) -> Address {
@@ -326,9 +346,10 @@ fn test_wallet_without_pause_config_skips_the_registry() {
 #[test]
 fn test_wallet_fails_closed_when_the_registry_call_fails() {
     let setup = Setup::build(
-        |env, _| env.register(Protected, ()),
+        |env, _| env.register(BreakableRegistry, ()),
         |env, owner, config| register_wallet(env, owner, Some(config.clone())),
     );
+    BreakableRegistryClient::new(&setup.env, &setup.registry).break_registry();
 
     let result = setup.call(
         Credentials::AddressV2,
@@ -504,4 +525,53 @@ fn test_v4_wallet_keeps_pause_config_across_upgrade() {
 
     let stored = SmartAccountClient::new(&setup.env, &setup.wallet).get_pause_config();
     assert_eq!((setup.version(), stored), (4, Some(setup.config.clone())));
+}
+
+// ============================================================================
+// A registry address that does not answer is refused when the config is written
+// ============================================================================
+
+fn unreachable_config(env: &Env) -> PauseConfig {
+    PauseConfig {
+        registry: Address::generate(env),
+        project_key: BytesN::random(env),
+    }
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #121)")]
+fn test_creation_with_unreachable_registry_is_refused() {
+    let env = Env::default();
+    let owner = Ed25519TestSigner::generate(SignerRole::Admin);
+
+    register_wallet(&env, &owner, Some(unreachable_config(&env)));
+}
+
+#[test]
+fn test_migrate_with_unreachable_registry_is_refused_and_can_be_retried() {
+    let cases: [MigrationPath; 2] = [
+        (LegacyWasm::V2, MigrationData::V2ToV4),
+        (LegacyWasm::V3, MigrationData::V3ToV4),
+    ];
+    for (legacy, data) in cases {
+        let env = Env::default();
+        let owner = Ed25519TestSigner::generate(SignerRole::Admin);
+        let wallet = legacy.deploy(&env, &owner);
+        upgrade_to_v4(&env, &wallet);
+
+        let refused = migrate(&env, &wallet, data(unreachable_config(&env)));
+        assert_eq!(refused, Err(Error::PauseRegistryUnreachable), "{legacy:?}");
+
+        let config = PauseConfig {
+            registry: register_registry(&env, &Address::generate(&env)),
+            project_key: BytesN::random(&env),
+        };
+        assert_eq!(
+            migrate(&env, &wallet, data(config.clone())),
+            Ok(()),
+            "{legacy:?}"
+        );
+        let stored = SmartAccountClient::new(&env, &wallet).get_pause_config();
+        assert_eq!(stored, Some(config), "{legacy:?}");
+    }
 }

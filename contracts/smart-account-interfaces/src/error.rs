@@ -47,6 +47,7 @@ pub enum SmartAccountError {
     MaxPluginsReached = 104,
 
     WalletPaused = 120,
+    PauseRegistryUnreachable = 121,
 
     MigrationVersionMismatch = 1101,
     MigrationSignerNotFound = 1102,
