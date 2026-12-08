@@ -16,13 +16,13 @@ use jsonrpsee_core::{client::ClientT, params::ObjectParams};
 use jsonrpsee_http_client::{HttpClient, HttpClientBuilder};
 use serde_json::Value;
 use stellar_xdr::{
-    AccountId, Asset, ContractExecutable, ContractId, ContractIdPreimage,
-    ContractIdPreimageFromAddress, CreateContractArgsV2, DecoratedSignature, Hash, HashIdPreimage,
-    HashIdPreimageContractId, HostFunction, InvokeHostFunctionOp, LedgerEntryData, LedgerKey,
-    LedgerKeyAccount, Limits, Memo, MuxedAccount, Operation, OperationBody, Preconditions,
-    PublicKey, ReadXdr, ScAddress, ScVal, SequenceNumber, Signature, SignatureHint,
-    SorobanAuthorizationEntry, SorobanTransactionData, Transaction, TransactionEnvelope,
-    TransactionExt, TransactionResult, TransactionSignaturePayload,
+    AccountId, Asset, ContractEventBody, ContractExecutable, ContractId, ContractIdPreimage,
+    ContractIdPreimageFromAddress, CreateContractArgsV2, DecoratedSignature, DiagnosticEvent, Hash,
+    HashIdPreimage, HashIdPreimageContractId, HostFunction, InvokeHostFunctionOp, LedgerEntryData,
+    LedgerKey, LedgerKeyAccount, Limits, Memo, MuxedAccount, Operation, OperationBody,
+    Preconditions, PublicKey, ReadXdr, ScAddress, ScError, ScVal, SequenceNumber, Signature,
+    SignatureHint, SorobanAuthorizationEntry, SorobanTransactionData, Transaction,
+    TransactionEnvelope, TransactionExt, TransactionResult, TransactionSignaturePayload,
     TransactionSignaturePayloadTaggedTransaction, TransactionV1Envelope, Uint256, VecM, WriteXdr,
 };
 
@@ -211,7 +211,8 @@ impl Network {
         }
         let response = self.request("simulateTransaction", params).await?;
         if let Some(error) = response["error"].as_str() {
-            return Err(error.to_string());
+            let codes = contract_errors(&response["events"]);
+            return Err(format!("contract errors {codes:?}; {error}"));
         }
         let mut auth = Vec::new();
         for result in response["results"].as_array().into_iter().flatten() {
@@ -417,17 +418,39 @@ fn report(step: &str, expect: Expect, result: Result<Outcome, String>) -> Result
         outcome.hash, outcome.fee_charged
     );
     if let Some(error) = outcome.refused_in_simulation {
-        let code = if error.contains("#120") {
-            "Error(Contract, #120) WalletPaused"
-        } else {
-            "see the error"
-        };
-        println!("  simulation refused it first: {code}");
+        let reason = error.split(';').next().unwrap_or_default();
+        println!("  simulation refused it first with {reason} (120 is WalletPaused)");
     }
     if (expect == Expect::Pass) != passed {
         return Err(format!("{step}: unexpected result"));
     }
     Ok(())
+}
+
+/// Contract error codes in the simulation's diagnostic events, such as 120 (WalletPaused).
+fn contract_errors(events: &Value) -> Vec<u32> {
+    let mut codes = Vec::new();
+    for event in events.as_array().into_iter().flatten() {
+        let Some(event) = event.as_str() else {
+            continue;
+        };
+        let Ok(event) = DiagnosticEvent::from_xdr_base64(event, Limits::none()) else {
+            continue;
+        };
+        let ContractEventBody::V0(body) = event.event.body;
+        let nested = match &body.data {
+            ScVal::Vec(Some(items)) => items.to_vec(),
+            other => vec![other.clone()],
+        };
+        for value in body.topics.iter().chain(nested.iter()) {
+            if let ScVal::Error(ScError::Contract(code)) = value {
+                if !codes.contains(code) {
+                    codes.push(*code);
+                }
+            }
+        }
+    }
+    codes
 }
 
 fn registry_call(deployment: &Deployment, function: &str, args: Vec<ScVal>) -> HostFunction {

@@ -247,21 +247,52 @@ Scenarios 1 to 9 of the plan are one test each in `contracts/smart-account/src/t
 
 Measured on the test host with the Wasm files above: `cargo test -p smart-account scenario_10 -- --ignored --nocapture`. Fees use the mainnet fee snapshot built into soroban-sdk 30 (2026-07-10), which overestimates rent on purpose. Testnet numbers will differ.
 
-| Operation | CPU instructions | Read entries | Write entries | Fee (stroops) | Of which rent |
-| --- | --- | --- | --- | --- | --- |
-| Transfer, version 3 wallet | 1,770,039 | 8 | 3 | 1,141,750 | 1,122,542 |
-| Transfer, version 4 not paused | 2,217,558 | 13 | 3 | 1,142,063 | 1,122,542 |
-| Transfer, version 4 paused, co-signed | 5,695,917 | 17 | 3 | 1,144,498 | 1,122,542 |
-| Pause one wallet | 3,886,654 | 8 | 2 | 697,004 | 682,542 |
-| Unpause one wallet | 3,858,678 | 8 | 2 | 14,327 | 0 |
-| Pause all wallets | 3,864,095 | 7 | 2 | 216,783 | 202,542 |
-| Upgrade version 3 to 4: `upgrade` | 2,231,831 | 6 | 2 | 156,689 | 142,542 |
-| Upgrade version 3 to 4: `migrate` | 2,730,123 | 10 | 2 | 757,047 | 742,542 |
+| Operation | CPU instructions | Read entries | Write entries | Fee (stroops) | Of which rent | Testnet fee (stroops) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Transfer, version 3 wallet | 1,770,039 | 8 | 3 | 1,141,750 | 1,122,542 | not run |
+| Transfer, version 4 not paused | 2,217,558 | 13 | 3 | 1,142,063 | 1,122,542 | 11,973 |
+| Transfer, version 4 paused, co-signed | 5,695,917 | 17 | 3 | 1,144,498 | 1,122,542 | 21,619 |
+| Pause one wallet | 3,886,654 | 8 | 2 | 697,004 | 682,542 | 144,461 |
+| Unpause one wallet | 3,858,678 | 8 | 2 | 14,327 | 0 | 16,289 |
+| Pause all wallets | 3,864,095 | 7 | 2 | 216,783 | 202,542 | 53,123 |
+| Upgrade version 3 to 4: `upgrade` | 2,231,831 | 6 | 2 | 156,689 | 142,542 | not run |
+| Upgrade version 3 to 4: `migrate` | 2,730,123 | 10 | 2 | 757,047 | 742,542 | not run |
 
+- The testnet column comes from the demo run below. Its transfers pay the fee payer's existing account, so they create no balance entry and pay no rent for one.
 - The transfer rent is for the recipient's new balance entry. It is the same in the three transfer rows.
 - Without rent, the registry check adds 313 stroops and 0.45M instructions to a transfer. A paused, co-signed transfer adds 2,748 stroops and 3.9M instructions.
 - Inputs are random per run, so CPU numbers move by a few thousand instructions between runs.
 - The read entries grow by 5 for every version 4 operation and by 4 more when paused, as listed under "Simulation".
+
+## Testnet run (2026-12-07)
+
+`kill-switch-poc demo` on testnet with the throwaway fee payer `kill-switch-agent-test` (`GAZIV46JR72ZNEFHBBEVGXWR57QEEMBAHBJH6Q5CG6UFKIYY7F4IUQRK`), against REGISTRY `CAIABBLJRCSY7A4RMFZ4QTZRYKN3ACJSRVG7C2Y26LMTYUEX6ZBWA2AV` and PAUSER_ACCOUNT `CAMVRERAXNGQGX4FSOFJMEOIQINSBPNT7JNN4Z6FELWGONX6ES2HNDTN`. Wallet `CB642K3FP2J3DCYD6JUXAFZAEI5KL6CPPJ2IKWFELXXB5LGPYVMHRCXO`, project key `6538b724b9a5532dd2f79936b65845012902a89c7512e03d4ee302e7cfb033ee`. Every step behaved as expected.
+
+| Step | Result | Transaction | Fee charged (stroops) |
+| --- | --- | --- | --- |
+| 1. Create a version 4 wallet | passed | `83d4872b1e85175234c9df685ac7a28dc575c7d1ec475dd89133231e246b7e2c` | 635,932 |
+| 1. Fund it with 10 XLM | passed | `67d0ea1d014995ca5dbeb4237b4270f6bf170885defcc5146eb7b0811c9637be` | 216,478 |
+| 2. Transfer 0.1 XLM, wallet signer only | passed | `c11a75fb77c4a86c99e0083ed61168eeae2ff0a5bda3872b5032c163ee852b4f` | 11,973 |
+| 3. Pause the wallet | passed | `e10bdee2d877df6b746ae100378d1f642ded6d51cc0c2aeea06bc809db9864cf` | 144,461 |
+| 3. Transfer, wallet signer only | refused (#120) | `0fde289fcb060708428403e2d23addd2077c3ee7d93702e9df9560e63b42cf8f` | 12,238 |
+| 4. Transfer with the pauser's co-signature | passed | `1a4a9f2cccb71d5a98d4a3501531878f0a2d856620d99e55a1a160ac514fa1c7` | 21,619 |
+| 5. Unpause the wallet | passed | `395cef60d11fac2b71a7cf2520006926661fef3ed30c0fd36a3f3b32f9c10777` | 16,289 |
+| 5. Transfer, wallet signer only | passed | `eda7357abffad273fc7625ae0bdb0bac0c9abcf3d143dc8b6540656ef27cd1ec` | 11,973 |
+| 6. Pause the project | passed | `52b150ff81dd3cea23b08863f8e439037a97fb47618b551325b0f99b5a7bc6f2` | 144,491 |
+| 6. Transfer, wallet signer only | refused (#120) | `d5e372ae738ba70b21081f433bb26862e931f237654d9accdbaf256e92fe735d` | 12,238 |
+| 6. Unpause the project | passed | `42e75a3a48cfa4da2848810b3461b1108995b2c77c42b6339f516c2d026f8977` | 16,319 |
+| 7. Pause all wallets | passed | `8437fac42b554f4d4e2d541fdad39865feded02292a7086707edbb2953e1f23f` | 53,123 |
+| 7. Transfer, wallet signer only | refused (#120) | `a8180477727d34e051cd28f06e936523a1ec82a30bbf5126f1d40ca69784d708` | 12,235 |
+| 7. Release the wallet | passed | `8d7722c027d2a0f49fb255bdbdcc552c9440a41e595d8087bd07510d49cbd249` | 148,221 |
+| 7. Transfer, wallet signer only | passed | `c77f8792879699f6eb98a9cdfd72e3fd48bcebcb2befc707359197c2a3e816c4` | 11,982 |
+| 7. Remove the release | passed | `0a35b1810e97b956039d00c134442372d68fa1920913ccd35cc591e37ca2da7c` | 16,318 |
+| 7. Lift the global pause | passed | `bb434b2321635cf8483efa1455e092e96d8e5ab2cf7dcafeb9ce323dc6f87e2f` | 15,808 |
+
+- Each refused transfer was refused in simulation with `Error(Contract, #120)` and then failed on-chain. For `0fde289f…` the result is `invoke_host_function: trapped`, and its diagnostic events carry contract error 120.
+- A paused, co-signed transfer costs 9,646 stroops more than a plain one (21,619 against 11,973).
+- Pausing a wallet or a project costs about 144,000 stroops, mostly rent for the new 30-day flag entry. Clearing one costs about 16,000.
+- An earlier run passed the same way, but its wallet creation cost 289,792,524 stroops (`8c234c81bc5d384c59080540c46e2f97739f66ccf6c048988854aeebf448eb4a`), of which 289,779,587 was rent. The constructor extends the contract instance, which also extends the 56 KB version 4 code entry. Testnet gave it about 7 days of TTL at upload; 120,931 ledgers were left, just under the 120,960-ledger threshold, so the first wallet extended it to 30 days. Version 3 has the same constructor. Later wallets pay nothing for the code entry until it falls below 7 days again.
+- After both runs, `required_cosigner` returns `null` for both demo wallets: no wallet, project or global pause and no release is set.
 
 ## Deploy on testnet
 
@@ -317,7 +348,7 @@ FEE_PAYER_SECRET=$(stellar keys secret kill-switch-deployer) cargo run -p kill-s
 
 `--scope` takes `global`, `project` (with `--project-key <64 hex>`) or `wallet` (with `--wallet <C...>`). `unpause` takes the same options. `release --wallet <C...>` and `unrelease --wallet <C...>` set and remove the release from the global pause.
 
-`cargo test -p kill-switch-poc` passes the tool's auth entries and argument encodings through the Wasm files on the test host. The RPC calls, the transaction envelope, the fees and the footprint are checked only on testnet.
+`cargo test -p kill-switch-poc` passes the tool's auth entries and argument encodings through the Wasm files on the test host. The RPC calls, the transaction envelope, the fees and the footprint were checked on testnet; see "Testnet run".
 
 ## Not checked
 
