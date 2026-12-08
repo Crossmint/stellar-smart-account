@@ -76,6 +76,7 @@ mod rejecting_plugin {
 }
 
 use rejecting_plugin::RejectingPlugin;
+use smart_account_interfaces::PauseConfig;
 
 // -----------------------------------------------------------------------------
 // Test: Uninstall properly persists removal, plugin no longer receives on_auth
@@ -93,6 +94,7 @@ fn test_uninstall_plugin_persists_removal() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -181,6 +183,7 @@ fn test_plugin_intentional_rejection_blocks_auth() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -225,6 +228,7 @@ fn test_max_plugins_limit() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

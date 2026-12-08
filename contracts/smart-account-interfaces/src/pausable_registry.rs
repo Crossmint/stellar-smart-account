@@ -1,4 +1,13 @@
-use soroban_sdk::{contractclient, Address, BytesN, Env};
+use soroban_sdk::{contractclient, contracttype, Address, BytesN, Env};
+
+/// The registry a version 4 wallet asks on every operation, and the wallet's
+/// project key there (keccak256 of the project id).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PauseConfig {
+    pub registry: Address,
+    pub project_key: BytesN<32>,
+}
 
 /// Pause flags that version 4 wallets read on every operation. The owner approves
 /// every write and is the co-signer that a paused wallet needs.

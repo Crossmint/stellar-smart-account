@@ -1,0 +1,507 @@
+//! Version 4 wallet: `__check_auth` asks the pause registry after the signer
+//! check, and a paused wallet needs the pauser account as a delegate.
+
+extern crate std;
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::string::{String, ToString};
+
+use pausable_registry::PausableRegistry;
+use smart_account_interfaces::{
+    PausableRegistryClient, PauseConfig, SignerRole, SmartAccountClient,
+};
+use soroban_sdk::{
+    testutils::{Address as _, BytesN as _},
+    vec,
+    xdr::{ScVal, SorobanDelegateSignature},
+    Address, BytesN, Env, IntoVal, Map, Symbol, Vec,
+};
+
+use crate::{
+    account::SmartAccount,
+    auth::proof::SignatureProofs,
+    error::Error,
+    migration::{get_contract_version, MigrationData},
+    tests::test_utils::{
+        delegate, protected_invocation, register_pauser_account, signature_proofs, to_sc_val,
+        AuthRequest, Credentials, Ed25519TestSigner, MlDsa65TestSigner, Protected, ProtectedClient,
+        TestSignerTrait,
+    },
+    tests::upgrade_test::{v2, v3},
+};
+
+#[derive(Clone, Copy, Debug)]
+enum PauseScope {
+    Global,
+    Project,
+    Wallet,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum WalletProofs {
+    Owner,
+    Empty,
+    UnknownSigner,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Delegate {
+    Nothing,
+    Pauser,
+    PauserOverOtherPayload,
+    OtherAccount,
+}
+
+fn register_registry(env: &Env, pauser: &Address) -> Address {
+    env.register(PausableRegistry, (pauser.clone(),))
+}
+
+fn register_wallet(env: &Env, owner: &Ed25519TestSigner, config: Option<PauseConfig>) -> Address {
+    env.register(
+        SmartAccount,
+        (
+            vec![env, owner.into_signer(env)],
+            Vec::<Address>::new(env),
+            config,
+        ),
+    )
+}
+
+struct Setup {
+    env: Env,
+    wallet: Address,
+    registry: Address,
+    pauser: Address,
+    protected: Address,
+    config: PauseConfig,
+    owner: Ed25519TestSigner,
+    pauser_key: MlDsa65TestSigner,
+}
+
+impl Setup {
+    fn new() -> Self {
+        Self::build(register_registry, |env, owner, config| {
+            register_wallet(env, owner, Some(config.clone()))
+        })
+    }
+
+    /// `register` deploys what the wallet stores as its registry, and
+    /// `create_wallet` deploys the wallet with its owner and that config.
+    fn build(
+        register: impl FnOnce(&Env, &Address) -> Address,
+        create_wallet: impl FnOnce(&Env, &Ed25519TestSigner, &PauseConfig) -> Address,
+    ) -> Self {
+        let env = Env::default();
+        let pauser_key = MlDsa65TestSigner::generate(SignerRole::Admin);
+        let pauser = register_pauser_account(&env, &pauser_key);
+        let registry = register(&env, &pauser);
+        let config = PauseConfig {
+            registry: registry.clone(),
+            project_key: BytesN::random(&env),
+        };
+        let owner = Ed25519TestSigner::generate(SignerRole::Admin);
+        let wallet = create_wallet(&env, &owner, &config);
+        let protected = env.register(Protected, ());
+        Self {
+            env,
+            wallet,
+            registry,
+            pauser,
+            protected,
+            config,
+            owner,
+            pauser_key,
+        }
+    }
+
+    fn pause(&self, scope: PauseScope) {
+        self.env.mock_all_auths();
+        let registry = PausableRegistryClient::new(&self.env, &self.registry);
+        match scope {
+            PauseScope::Global => registry.set_global_pause(&true),
+            PauseScope::Project => registry.set_project_pause(&self.config.project_key, &true),
+            PauseScope::Wallet => registry.set_wallet_pause(&self.wallet, &true),
+        }
+    }
+
+    fn wallet_proofs(&self, proofs: WalletProofs, payload: &BytesN<32>) -> ScVal {
+        match proofs {
+            WalletProofs::Owner => {
+                signature_proofs(&self.env, [self.owner.sign(&self.env, payload)])
+            }
+            WalletProofs::Empty => to_sc_val(&self.env, SignatureProofs(Map::new(&self.env))),
+            WalletProofs::UnknownSigner => {
+                let stranger = Ed25519TestSigner::generate(SignerRole::Admin);
+                signature_proofs(&self.env, [stranger.sign(&self.env, payload)])
+            }
+        }
+    }
+
+    fn delegates(
+        &self,
+        attached: Delegate,
+        payload: &BytesN<32>,
+    ) -> std::vec::Vec<SorobanDelegateSignature> {
+        let pauser_signature = |key: &MlDsa65TestSigner, payload: &BytesN<32>| {
+            signature_proofs(&self.env, [key.sign(&self.env, payload)])
+        };
+        match attached {
+            Delegate::Nothing => std::vec![],
+            Delegate::Pauser => {
+                std::vec![delegate(
+                    &self.pauser,
+                    pauser_signature(&self.pauser_key, payload)
+                )]
+            }
+            Delegate::PauserOverOtherPayload => {
+                let other_payload = BytesN::random(&self.env);
+                let signature = pauser_signature(&self.pauser_key, &other_payload);
+                std::vec![delegate(&self.pauser, signature)]
+            }
+            Delegate::OtherAccount => {
+                let other_key = MlDsa65TestSigner::generate(SignerRole::Admin);
+                let other_account = register_pauser_account(&self.env, &other_key);
+                std::vec![delegate(
+                    &other_account,
+                    pauser_signature(&other_key, payload)
+                )]
+            }
+        }
+    }
+
+    /// Calls `Protected::protected(wallet)` with one signed auth entry.
+    fn call(
+        &self,
+        credentials: Credentials,
+        proofs: WalletProofs,
+        attached: Delegate,
+    ) -> Result<(), String> {
+        let request = AuthRequest::new(
+            &self.env,
+            &self.wallet,
+            protected_invocation(&self.protected, &self.wallet),
+        );
+        let payload = request.payload(&self.env, credentials);
+        let entry = request.entry(
+            credentials,
+            self.wallet_proofs(proofs, &payload),
+            self.delegates(attached, &payload),
+        );
+        self.env.set_auths(&[entry]);
+        catch_unwind(AssertUnwindSafe(|| {
+            ProtectedClient::new(&self.env, &self.protected).protected(&self.wallet)
+        }))
+        .map_err(|panic| {
+            let message = panic.downcast_ref::<String>().cloned();
+            message.unwrap_or_else(|| "non-string panic".to_string())
+        })
+    }
+}
+
+fn assert_outcome(
+    result: Result<(), String>,
+    expected_error: Option<&str>,
+    case: impl core::fmt::Debug,
+) {
+    match (result, expected_error) {
+        (Ok(()), None) => {}
+        (Err(message), Some(fragment)) => {
+            assert!(
+                message.contains(fragment),
+                "{case:?}: expected {fragment}, got {message}"
+            )
+        }
+        (result, expected) => panic!("{case:?}: expected {expected:?}, got {result:?}"),
+    }
+}
+
+const WALLET_PAUSED: &str = "Error(Contract, #120)";
+
+#[test]
+fn test_unpaused_wallet_needs_only_its_signers() {
+    let cases = [
+        (Credentials::Address, Delegate::Nothing),
+        (Credentials::AddressV2, Delegate::Nothing),
+        (Credentials::WithDelegates, Delegate::Nothing),
+        (Credentials::WithDelegates, Delegate::Pauser),
+    ];
+    for case in cases {
+        let setup = Setup::new();
+        let (credentials, attached) = case;
+
+        let result = setup.call(credentials, WalletProofs::Owner, attached);
+
+        assert_outcome(result, None, case);
+    }
+}
+
+#[test]
+fn test_paused_wallet_needs_the_pauser_cosignature() {
+    let cases = [
+        (Credentials::Address, Delegate::Nothing, Some(WALLET_PAUSED)),
+        (
+            Credentials::AddressV2,
+            Delegate::Nothing,
+            Some(WALLET_PAUSED),
+        ),
+        (
+            Credentials::WithDelegates,
+            Delegate::Nothing,
+            Some(WALLET_PAUSED),
+        ),
+        (
+            Credentials::WithDelegates,
+            Delegate::OtherAccount,
+            Some(WALLET_PAUSED),
+        ),
+        (
+            Credentials::WithDelegates,
+            Delegate::PauserOverOtherPayload,
+            Some("failed verification\", ML_DSA_65"),
+        ),
+        (Credentials::WithDelegates, Delegate::Pauser, None),
+    ];
+    for case in cases {
+        let setup = Setup::new();
+        setup.pause(PauseScope::Wallet);
+        let (credentials, attached, expected) = case;
+
+        let result = setup.call(credentials, WalletProofs::Owner, attached);
+
+        assert_outcome(result, expected, case);
+    }
+}
+
+#[test]
+fn test_pauser_cosignature_does_not_replace_wallet_signers() {
+    let cases = [
+        (WalletProofs::Empty, "Error(Contract, #43)"),
+        (WalletProofs::UnknownSigner, "Error(Contract, #22)"),
+    ];
+    for case in cases {
+        let setup = Setup::new();
+        setup.pause(PauseScope::Wallet);
+        let (proofs, expected) = case;
+
+        let result = setup.call(Credentials::WithDelegates, proofs, Delegate::Pauser);
+
+        assert_outcome(result, Some(expected), case);
+    }
+}
+
+#[test]
+fn test_wallet_asks_with_its_address_and_project_key() {
+    for scope in [PauseScope::Global, PauseScope::Project, PauseScope::Wallet] {
+        let setup = Setup::new();
+        setup.pause(scope);
+
+        let result = setup.call(
+            Credentials::AddressV2,
+            WalletProofs::Owner,
+            Delegate::Nothing,
+        );
+
+        assert_outcome(result, Some(WALLET_PAUSED), scope);
+    }
+}
+
+#[test]
+fn test_wallet_without_pause_config_skips_the_registry() {
+    let setup = Setup::build(register_registry, |env, owner, _| {
+        register_wallet(env, owner, None)
+    });
+    setup.pause(PauseScope::Global);
+
+    let result = setup.call(
+        Credentials::AddressV2,
+        WalletProofs::Owner,
+        Delegate::Nothing,
+    );
+
+    assert_outcome(result, None, "no pause config");
+    let stored = SmartAccountClient::new(&setup.env, &setup.wallet).get_pause_config();
+    assert_eq!(stored, None);
+}
+
+#[test]
+fn test_wallet_fails_closed_when_the_registry_call_fails() {
+    let setup = Setup::build(
+        |env, _| env.register(Protected, ()),
+        |env, owner, config| register_wallet(env, owner, Some(config.clone())),
+    );
+
+    let result = setup.call(
+        Credentials::AddressV2,
+        WalletProofs::Owner,
+        Delegate::Nothing,
+    );
+
+    assert_outcome(
+        result,
+        Some("required_cosigner"),
+        "registry is not a registry",
+    );
+}
+
+#[test]
+fn test_constructor_stores_pause_config() {
+    let setup = Setup::new();
+
+    let stored = SmartAccountClient::new(&setup.env, &setup.wallet).get_pause_config();
+
+    assert_eq!(stored, Some(setup.config.clone()));
+}
+
+// ============================================================================
+// Migration from 2.0.0 and 3
+// ============================================================================
+
+/// A legacy Wasm and the migration data variant that moves it to version 4.
+type MigrationPath = (LegacyWasm, fn(PauseConfig) -> MigrationData);
+
+#[derive(Clone, Copy, Debug)]
+enum LegacyWasm {
+    V2,
+    V3,
+}
+
+impl LegacyWasm {
+    fn deploy(self, env: &Env, owner: &Ed25519TestSigner) -> Address {
+        match self {
+            LegacyWasm::V2 => {
+                let ed25519 = v2::Ed25519Signer {
+                    public_key: owner.public_key(env),
+                };
+                let admin = v2::Signer::Ed25519(ed25519, v2::SignerRole::Admin);
+                env.register(v2::WASM, (vec![env, admin], Vec::<Address>::new(env)))
+            }
+            LegacyWasm::V3 => env.register(
+                v3::WASM,
+                (vec![env, owner.into_signer(env)], Vec::<Address>::new(env)),
+            ),
+        }
+    }
+}
+
+/// Runs the legacy wallet's own `upgrade` to native version 4 code.
+fn upgrade_to_v4(env: &Env, wallet: &Address) {
+    let v4_hash = env.upload_at(BytesN::from_array(env, &[4; 32]), SmartAccount);
+    env.mock_all_auths();
+    env.invoke_contract::<()>(
+        wallet,
+        &Symbol::new(env, "upgrade"),
+        (v4_hash,).into_val(env),
+    );
+}
+
+fn migrate(env: &Env, wallet: &Address, data: MigrationData) -> Result<(), Error> {
+    env.mock_all_auths();
+    let function = Symbol::new(env, "migrate");
+    match env.try_invoke_contract::<(), Error>(wallet, &function, (data,).into_val(env)) {
+        Ok(returned) => returned.map_err(|_| panic!("migrate returns nothing")),
+        Err(error) => Err(error.expect("a contract error")),
+    }
+}
+
+fn migrated(legacy: LegacyWasm, data: fn(PauseConfig) -> MigrationData) -> Setup {
+    Setup::build(register_registry, |env, owner, config| {
+        let wallet = legacy.deploy(env, owner);
+        upgrade_to_v4(env, &wallet);
+        migrate(env, &wallet, data(config.clone())).unwrap();
+        wallet
+    })
+}
+
+impl Setup {
+    fn version(&self) -> u32 {
+        self.env
+            .as_contract(&self.wallet, || get_contract_version(&self.env))
+    }
+}
+
+#[test]
+fn test_legacy_wallet_migrates_to_v4_with_pause_config() {
+    let cases: [MigrationPath; 2] = [
+        (LegacyWasm::V2, MigrationData::V2ToV4),
+        (LegacyWasm::V3, MigrationData::V3ToV4),
+    ];
+    for (legacy, data) in cases {
+        let setup = migrated(legacy, data);
+        let stored = SmartAccountClient::new(&setup.env, &setup.wallet).get_pause_config();
+        assert_eq!(
+            (setup.version(), stored),
+            (4, Some(setup.config.clone())),
+            "{legacy:?}"
+        );
+
+        setup.pause(PauseScope::Wallet);
+
+        let alone = setup.call(
+            Credentials::AddressV2,
+            WalletProofs::Owner,
+            Delegate::Nothing,
+        );
+        assert_outcome(alone, Some(WALLET_PAUSED), legacy);
+        let cosigned = setup.call(
+            Credentials::WithDelegates,
+            WalletProofs::Owner,
+            Delegate::Pauser,
+        );
+        assert_outcome(cosigned, None, legacy);
+    }
+}
+
+#[test]
+fn test_migration_data_must_match_the_stored_version() {
+    let cases: [MigrationPath; 2] = [
+        (LegacyWasm::V2, MigrationData::V3ToV4),
+        (LegacyWasm::V3, MigrationData::V2ToV4),
+    ];
+    for (legacy, data) in cases {
+        let env = Env::default();
+        let owner = Ed25519TestSigner::generate(SignerRole::Admin);
+        let wallet = legacy.deploy(&env, &owner);
+        upgrade_to_v4(&env, &wallet);
+        let config = PauseConfig {
+            registry: Address::generate(&env),
+            project_key: BytesN::random(&env),
+        };
+
+        let result = migrate(&env, &wallet, data(config));
+
+        assert_eq!(result, Err(Error::MigrationVersionMismatch), "{legacy:?}");
+    }
+}
+
+/// Known limit: `V2ToV3` still completes on version 4 code, with no pause config.
+#[test]
+fn test_v2_to_v3_data_lands_on_v4_without_pause_config() {
+    let setup = Setup::build(register_registry, |env, owner, _| {
+        let wallet = LegacyWasm::V2.deploy(env, owner);
+        upgrade_to_v4(env, &wallet);
+        migrate(env, &wallet, MigrationData::V2ToV3).unwrap();
+        wallet
+    });
+    let stored = SmartAccountClient::new(&setup.env, &setup.wallet).get_pause_config();
+    assert_eq!((setup.version(), stored), (4, None));
+
+    setup.pause(PauseScope::Global);
+
+    let result = setup.call(
+        Credentials::AddressV2,
+        WalletProofs::Owner,
+        Delegate::Nothing,
+    );
+    assert_outcome(result, None, "V2ToV3 on version 4");
+}
+
+#[test]
+fn test_v4_wallet_keeps_pause_config_across_upgrade() {
+    let setup = Setup::new();
+
+    upgrade_to_v4(&setup.env, &setup.wallet);
+    migrate(&setup.env, &setup.wallet, MigrationData::None).unwrap();
+
+    let stored = SmartAccountClient::new(&setup.env, &setup.wallet).get_pause_config();
+    assert_eq!((setup.version(), stored), (4, Some(setup.config.clone())));
+}

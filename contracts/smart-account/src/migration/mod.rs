@@ -1,7 +1,9 @@
+use smart_account_interfaces::PauseConfig;
 use soroban_sdk::{contracttype, panic_with_error, Env};
 
 use crate::config::{CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION};
 use crate::error::Error;
+use crate::pause::store_pause_config;
 
 pub mod v1_to_v2;
 pub mod v1_types;
@@ -18,6 +20,8 @@ use v1_to_v2::{migrate_v1_to_v2, V1ToV2MigrationData};
 pub enum MigrationData {
     V1ToV2(V1ToV2MigrationData),
     V2ToV3,
+    V2ToV4(PauseConfig),
+    V3ToV4(PauseConfig),
     /// Completes an upgrade that keeps the stored version. Changes no data.
     None,
 }
@@ -49,6 +53,9 @@ pub fn run_migration(env: &Env, data: &MigrationData) {
     let result = match (version, data) {
         (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
         (2, MigrationData::V2ToV3) => Ok(()),
+        (2, MigrationData::V2ToV4(config)) | (3, MigrationData::V3ToV4(config)) => {
+            store_pause_config(env, config)
+        }
         (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
         _ => panic_with_error!(env, Error::MigrationVersionMismatch),
     };

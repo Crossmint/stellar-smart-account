@@ -12,6 +12,7 @@ use crate::{
         get_token_auth_context, setup, Ed25519TestSigner, MlDsa65TestSigner, TestSignerTrait,
     },
 };
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::{
     Ed25519Signer, MlDsa65Signer, MultisigMember, MultisigSigner, Signer, SignerKey, SignerRole,
 };
@@ -127,6 +128,7 @@ fn test_ml_dsa65_end_to_end_auth() {
         (
             vec![&env, signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let payload = BytesN::random(&env);
@@ -150,6 +152,7 @@ fn test_ml_dsa65_unknown_key_id_rejected() {
         (
             vec![&env, signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let payload = BytesN::random(&env);
@@ -192,6 +195,7 @@ fn register_hybrid_account(env: &Env) -> HybridAccount {
         (
             vec![env, admin.into_signer(env), multisig],
             Vec::<Address>::new(env),
+            None::<PauseConfig>,
         ),
     );
     HybridAccount {
@@ -268,6 +272,7 @@ fn test_multisig_duplicate_ml_dsa65_member_rejected() {
         (
             vec![&env, admin.into_signer(&env), multisig],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }

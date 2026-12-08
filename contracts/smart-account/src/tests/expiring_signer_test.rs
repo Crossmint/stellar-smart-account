@@ -12,6 +12,7 @@ use crate::{
     error::Error,
     tests::test_utils::{get_token_auth_context, setup, Ed25519TestSigner, TestSignerTrait as _},
 };
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::{SignerKey, SignerRole, SmartAccountInterface as _};
 
 extern crate std;
@@ -60,6 +61,7 @@ fn test_expiring_signer_authorized_before_expiration() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -82,6 +84,7 @@ fn test_expiring_signer_authorized_at_expiration_boundary() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -105,6 +108,7 @@ fn test_expiring_signer_rejected_after_expiration() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -129,6 +133,7 @@ fn test_non_expiring_standard_signer_works_at_any_timestamp() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -154,6 +159,7 @@ fn test_add_signer_with_past_expiration_rejected() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -178,6 +184,7 @@ fn test_add_signer_with_current_timestamp_as_expiration_rejected() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -202,6 +209,7 @@ fn test_add_signer_with_future_expiration_succeeds() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -227,6 +235,7 @@ fn test_update_signer_extend_expiration() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -262,6 +271,7 @@ fn test_update_signer_remove_expiration() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -292,6 +302,7 @@ fn test_revoke_expired_signer_succeeds() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -324,6 +335,7 @@ fn test_get_signer_returns_expired_signer() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -353,6 +365,7 @@ fn test_constructor_with_expiring_signer() {
         (
             vec![&env, admin.into_signer(&env), expiring.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -377,6 +390,7 @@ fn test_constructor_rejects_already_expired_signer() {
         (
             vec![&env, admin.into_signer(&env), expired.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }
@@ -404,6 +418,7 @@ fn test_expired_signer_does_not_block_other_signers() {
                 permanent.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

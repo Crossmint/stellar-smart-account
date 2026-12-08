@@ -14,5 +14,5 @@ pub use auth::types::{
     TokenTransferPolicy, WebauthnSigner,
 };
 pub use error::SmartAccountError;
-pub use pausable_registry::{PausableRegistryClient, PausableRegistryInterface};
+pub use pausable_registry::{PausableRegistryClient, PausableRegistryInterface, PauseConfig};
 pub use plugin::{SmartAccountPlugin, SmartAccountPluginClient};

@@ -373,3 +373,173 @@ impl TestSignerTrait for MlDsa87TestSigner {
         (signer_key, proof)
     }
 }
+
+// ============================================================================
+// Auth entries, as the API builds them
+// ============================================================================
+
+use crate::auth::proof::SignatureProofs;
+use soroban_sdk::xdr::{
+    self, HashIdPreimage, HashIdPreimageSorobanAuthorization,
+    HashIdPreimageSorobanAuthorizationWithAddress, InvokeContractArgs, Limits, ScAddress, ScVal,
+    SorobanAddressCredentials, SorobanAddressCredentialsWithDelegates, SorobanAuthorizationEntry,
+    SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials,
+    SorobanDelegateSignature, StringM, VecM, WriteXdr,
+};
+use soroban_sdk::{contract, contractimpl, Map, TryFromVal, Val};
+
+#[derive(Clone, Copy, Debug)]
+pub enum Credentials {
+    Address,
+    AddressV2,
+    WithDelegates,
+}
+
+static AUTH_NONCE_COUNTER: AtomicU32 = AtomicU32::new(1);
+
+/// One authorization of `invocation` by `account`.
+pub struct AuthRequest {
+    pub account: Address,
+    pub nonce: i64,
+    pub expiration: u32,
+    pub invocation: SorobanAuthorizedInvocation,
+}
+
+impl AuthRequest {
+    pub fn new(env: &Env, account: &Address, invocation: SorobanAuthorizedInvocation) -> Self {
+        Self {
+            account: account.clone(),
+            nonce: AUTH_NONCE_COUNTER.fetch_add(1, Ordering::Relaxed).into(),
+            expiration: env.ledger().sequence() + 100,
+            invocation,
+        }
+    }
+
+    /// The 32 bytes that the account's signers and its delegates sign.
+    pub fn payload(&self, env: &Env, credentials: Credentials) -> BytesN<32> {
+        let network_id = xdr::Hash(env.ledger().network_id().to_array());
+        let preimage = match credentials {
+            Credentials::Address => {
+                HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
+                    network_id,
+                    nonce: self.nonce,
+                    signature_expiration_ledger: self.expiration,
+                    invocation: self.invocation.clone(),
+                })
+            }
+            Credentials::AddressV2 | Credentials::WithDelegates => {
+                HashIdPreimage::SorobanAuthorizationWithAddress(
+                    HashIdPreimageSorobanAuthorizationWithAddress {
+                        network_id,
+                        nonce: self.nonce,
+                        signature_expiration_ledger: self.expiration,
+                        address: ScAddress::from(&self.account),
+                        invocation: self.invocation.clone(),
+                    },
+                )
+            }
+        };
+        let digest: [u8; 32] = Sha256::digest(preimage.to_xdr(Limits::none()).unwrap()).into();
+        BytesN::from_array(env, &digest)
+    }
+
+    pub fn entry(
+        &self,
+        credentials: Credentials,
+        signature: ScVal,
+        delegates: Vec<SorobanDelegateSignature>,
+    ) -> SorobanAuthorizationEntry {
+        let address_credentials = SorobanAddressCredentials {
+            address: ScAddress::from(&self.account),
+            nonce: self.nonce,
+            signature_expiration_ledger: self.expiration,
+            signature,
+        };
+        let credentials = match credentials {
+            Credentials::Address | Credentials::AddressV2 if !delegates.is_empty() => {
+                panic!("only {:?} carries delegates", Credentials::WithDelegates)
+            }
+            Credentials::Address => SorobanCredentials::Address(address_credentials),
+            Credentials::AddressV2 => SorobanCredentials::AddressV2(address_credentials),
+            Credentials::WithDelegates => {
+                SorobanCredentials::AddressWithDelegates(SorobanAddressCredentialsWithDelegates {
+                    address_credentials,
+                    delegates: delegates.try_into().unwrap(),
+                })
+            }
+        };
+        SorobanAuthorizationEntry {
+            credentials,
+            root_invocation: self.invocation.clone(),
+        }
+    }
+}
+
+pub fn contract_invocation(
+    contract: &Address,
+    function: &str,
+    args: Vec<ScVal>,
+) -> SorobanAuthorizedInvocation {
+    SorobanAuthorizedInvocation {
+        function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+            contract_address: ScAddress::from(contract),
+            function_name: StringM::try_from(function).unwrap().into(),
+            args: args.try_into().unwrap(),
+        }),
+        sub_invocations: VecM::default(),
+    }
+}
+
+pub fn to_sc_val<T: IntoVal<Env, Val>>(env: &Env, value: T) -> ScVal {
+    ScVal::try_from_val(env, &value.into_val(env)).unwrap()
+}
+
+/// A smart account's credential signature: one proof per signer key.
+pub fn signature_proofs(
+    env: &Env,
+    proofs: impl IntoIterator<Item = (SignerKey, SignerProof)>,
+) -> ScVal {
+    let mut proof_map = Map::new(env);
+    for (key, proof) in proofs {
+        proof_map.set(key, proof);
+    }
+    to_sc_val(env, SignatureProofs(proof_map))
+}
+
+pub fn delegate(address: &Address, signature: ScVal) -> SorobanDelegateSignature {
+    SorobanDelegateSignature {
+        address: ScAddress::from(address),
+        signature,
+        nested_delegates: VecM::default(),
+    }
+}
+
+/// A call that needs `account`'s authorization and does nothing else.
+#[contract]
+pub struct Protected;
+
+#[contractimpl]
+impl Protected {
+    pub fn protected(account: Address) {
+        account.require_auth();
+    }
+}
+
+pub fn protected_invocation(protected: &Address, account: &Address) -> SorobanAuthorizedInvocation {
+    contract_invocation(
+        protected,
+        "protected",
+        std::vec![ScVal::Address(ScAddress::from(account))],
+    )
+}
+
+/// The pauser account: a version 3 wallet whose only signer is `key`, an ML-DSA-65 admin.
+pub fn register_pauser_account(env: &Env, key: &MlDsa65TestSigner) -> Address {
+    env.register(
+        super::upgrade_test::v3::WASM,
+        (
+            soroban_sdk::vec![env, key.into_signer(env)],
+            soroban_sdk::Vec::<Address>::new(env),
+        ),
+    )
+}

@@ -210,13 +210,13 @@ Simulation: recording mode does not run a contract account's `__check_auth` (sor
 - `migrate` takes the registry address and the project key from the caller. The wallet does not check them.
 - Wallets that have not upgraded to version 4 are not affected (scenario 5).
 
-## Open decisions for the lead
+## Decisions (lead, 2026-12-07)
 
-1. The constructor gets a third argument. The 105 calls that register the wallet in `contracts/smart-account/src/tests/` change with it. No other way gives a new wallet the values at creation.
-2. The co-signer is the registry owner, one address. The other option is a separate co-signer field.
-3. The registry has no upgrade function. Wallets store its address once, so a broken registry needs a new wallet version. The other option is an `upgrade` that only the owner can call.
-4. `V1ToV2` and `V2ToV3` on version 4: keep them (recommended, smallest change) or reject them.
-5. Flags as persistent entries (recommended, one entry per paused wallet) or as maps in instance storage (one entry that grows with every paused wallet and loads on every operation).
+1. The constructor takes the third argument `pause_config: Option<PauseConfig>`. The 95 calls that register the wallet in `contracts/smart-account/src/tests/` pass `None`.
+2. The co-signer is the registry owner, one address.
+3. The registry has no upgrade function in the PoC.
+4. `V1ToV2` and `V2ToV3` stay as they are. `test_v2_to_v3_data_lands_on_v4_without_pause_config` in `contracts/smart-account/src/tests/pause_test.rs` records that such a wallet has no pause config.
+5. Flags are persistent entries.
 
 ## Filled in later steps
 

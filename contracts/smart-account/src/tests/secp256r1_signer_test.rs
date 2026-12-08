@@ -7,6 +7,7 @@ use crate::{
     error::Error,
     tests::test_utils::{get_token_auth_context, setup, Secp256r1TestSigner, TestSignerTrait as _},
 };
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::SignerRole;
 
 #[test]
@@ -63,6 +64,7 @@ fn test_secp256r1_end_to_end_auth() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

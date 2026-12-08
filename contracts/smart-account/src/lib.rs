@@ -7,6 +7,7 @@ pub mod constants;
 pub mod error;
 pub mod events;
 pub mod migration;
+pub mod pause;
 pub mod plugin;
 pub mod utils;
 
