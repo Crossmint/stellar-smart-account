@@ -6,6 +6,7 @@ members = [
   "contracts/examples/withdraw-proxy",
   "contracts/initializable",
   "contracts/multicall",
+  "contracts/pausable-registry",
   "contracts/smart-account",
   "contracts/smart-account-interfaces",
   "contracts/storage",

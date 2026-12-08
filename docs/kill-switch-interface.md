@@ -140,7 +140,14 @@ The existing variants `V1ToV2`, `V2ToV3` and `None` stay. On version 4 code, `V1
 
 ## Auth entries the API builds
 
-Not paused: no change. Credentials `SOROBAN_CREDENTIALS_ADDRESS`, payload preimage `ENVELOPE_TYPE_SOROBAN_AUTHORIZATION`.
+Not paused: no change. Both credential types work:
+
+| Credentials | Payload preimage |
+| --- | --- |
+| `SOROBAN_CREDENTIALS_ADDRESS` | `ENVELOPE_TYPE_SOROBAN_AUTHORIZATION` |
+| `SOROBAN_CREDENTIALS_ADDRESS_V2` (what crossbit-main sends today) | `ENVELOPE_TYPE_SOROBAN_AUTHORIZATION_WITH_ADDRESS` |
+
+With `SOROBAN_CREDENTIALS_ADDRESS_V2` the paused payload is built the same way. Only the credentials arm changes, and the delegate is added.
 
 Paused:
 

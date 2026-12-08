@@ -3,6 +3,7 @@
 pub mod account;
 pub mod auth;
 pub mod error;
+pub mod pausable_registry;
 pub mod plugin;
 
 pub use account::{SmartAccountClient, SmartAccountInterface};
@@ -13,4 +14,5 @@ pub use auth::types::{
     TokenTransferPolicy, WebauthnSigner,
 };
 pub use error::SmartAccountError;
+pub use pausable_registry::{PausableRegistryClient, PausableRegistryInterface};
 pub use plugin::{SmartAccountPlugin, SmartAccountPluginClient};
