@@ -263,13 +263,39 @@ Measured on the test host with the Wasm files above: `cargo test -p smart-accoun
 - Inputs are random per run, so CPU numbers move by a few thousand instructions between runs.
 - The read entries grow by 5 for every version 4 operation and by 4 more when paused, as listed under "Simulation".
 
-## Testnet deploy
+## Deploy on testnet
 
-`deploy/kill-switch-poc/deploy-testnet.sh` uploads the version 3, version 4 and registry Wasm files, deploys the pauser account with `PAUSER_PUBLIC_KEY` as its only ML-DSA-65 admin, and deploys the registry owned by it. It prints the Wasm hashes and contract ids. It has not been run.
+Run from the repository root, with Rust and Stellar CLI 30.0.1. Step 1 asks the testnet friendbot for funds; step 3 sends the deploy transactions.
 
-```bash
-SOURCE=<funded stellar key name> PAUSER_PUBLIC_KEY=<hex of the 1952-byte public key> deploy/kill-switch-poc/deploy-testnet.sh
-```
+1. Create and fund a testnet identity that pays the fees:
+
+   ```bash
+   stellar keys generate kill-switch-deployer --network testnet --fund
+   ```
+
+2. Generate the pauser's ML-DSA-65 test key:
+
+   ```bash
+   cargo run -p smart-account --example gen_pauser_key
+   ```
+
+   It writes `PAUSER_SEED` and `PAUSER_PUBLIC_KEY` as hex to `deploy/kill-switch-poc/pauser-key.env` (mode 600, git-ignored) and prints only the public key. It refuses to overwrite an existing file. The 32-byte seed gives the same key pair with `ml_dsa65.keygen(seed)` in `@noble/post-quantum`; the API signs as the pauser with it.
+
+3. Deploy:
+
+   ```bash
+   SOURCE=kill-switch-deployer deploy/kill-switch-poc/deploy-testnet.sh
+   ```
+
+   The script reads the public key from `pauser-key.env`, uploads three Wasm files, deploys the pauser account and the registry, and writes the result to `deploy/kill-switch-poc/testnet.env` (git-ignored).
+
+| Output | Meaning |
+| --- | --- |
+| `V3_WASM_HASH` | version 3 Wasm, the pauser account's code; expected `c2f8b7db…` |
+| `V4_WASM_HASH` | version 4 Wasm for new wallets and upgrades; expected `0c71792a…` |
+| `REGISTRY_WASM_HASH` | registry Wasm; expected `6cee0f02…` |
+| `PAUSER_ACCOUNT` | the pauser account's contract id: the registry owner, the delegate in paused auth entries, and what `required_cosigner` returns |
+| `REGISTRY` | the registry's contract id: `PauseConfig.registry` for new wallets and for `V2ToV4` / `V3ToV4` |
 
 ## Not checked
 
