@@ -6,11 +6,13 @@ members = [
   "contracts/examples/withdraw-proxy",
   "contracts/initializable",
   "contracts/multicall",
+  "contracts/pausable-registry",
   "contracts/smart-account",
   "contracts/smart-account-interfaces",
   "contracts/storage",
   "contracts/testing/hello-world",
   "contracts/upgradeable",
+  "scripts/kill-switch-poc",
   "scripts/upgrade-wallet",
 ]
 
@@ -30,6 +32,7 @@ storage = { path = "contracts/storage" }
 upgradeable = { path = "contracts/upgradeable" }
 deny-list-policy = { path = "contracts/deny-list-policy" }
 smart-account-interfaces = { path = "contracts/smart-account-interfaces" }
+pausable-registry = { path = "contracts/pausable-registry" }
 plugin-policy-example = { path = "contracts/examples/plugin-policy-example" }
 hello-world = { path = "contracts/testing/hello-world" }
 

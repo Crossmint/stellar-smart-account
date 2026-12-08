@@ -5,7 +5,8 @@ use crate::auth::signers::SignatureVerifier as _;
 use crate::config::{ADMIN_COUNT_KEY, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY};
 use crate::error::Error;
 use crate::events::PluginAuthFailedEvent;
-use smart_account_interfaces::SmartAccountPluginClient;
+use crate::pause::load_pause_config;
+use smart_account_interfaces::{PausableRegistryClient, SmartAccountPluginClient};
 use smart_account_interfaces::{Signer, SignerKey, SignerRole};
 use soroban_sdk::{auth::Context, crypto::Hash, Env, Vec};
 use soroban_sdk::{Address, Map, String, Symbol};
@@ -77,6 +78,25 @@ impl Authorizer {
         }
 
         Err(Error::InsufficientPermissions)
+    }
+
+    /// While the registry reports the wallet paused, the co-signer must approve
+    /// the same payload as a delegate of this auth entry.
+    pub fn require_pause_cosigner(env: &Env) -> Result<(), Error> {
+        let Some(config) = load_pause_config(env) else {
+            return Ok(());
+        };
+        let registry = PausableRegistryClient::new(env, &config.registry);
+        let wallet = env.current_contract_address();
+        let Some(cosigner) = registry.required_cosigner(&wallet, &config.project_key) else {
+            return Ok(());
+        };
+        let custom_account = env.custom_account();
+        if !custom_account.get_delegated_signers().contains(&cosigner) {
+            return Err(Error::WalletPaused);
+        }
+        custom_account.delegate_auth(&cosigner);
+        Ok(())
     }
 
     pub fn call_plugins_on_auth(env: &Env, auth_contexts: &Vec<Context>) -> Result<(), Error> {

@@ -10,6 +10,7 @@ use crate::{
         WEBAUTHN_FLAG_BS, WEBAUTHN_FLAG_UP, WEBAUTHN_FLAG_UV,
     },
 };
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::SignerRole;
 
 #[test]
@@ -80,6 +81,7 @@ fn test_webauthn_end_to_end_auth() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -142,6 +144,7 @@ fn test_webauthn_end_to_end_auth_rejects_missing_user_verification() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

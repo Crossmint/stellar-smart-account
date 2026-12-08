@@ -10,6 +10,7 @@ use crate::{
         TestSignerTrait as _,
     },
 };
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::SignerRole;
 
 extern crate std;
@@ -23,6 +24,7 @@ fn test_auth_ed25519_happy_case() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let payload = BytesN::random(&env);
@@ -46,6 +48,7 @@ fn test_auth_ed25519_no_configured_signer() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let payload = BytesN::random(&env);
@@ -76,6 +79,7 @@ fn test_auth_ed25519_wrong_signature() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let payload = BytesN::random(&env);
@@ -104,6 +108,7 @@ fn test_auth_ed25519_no_signatures() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let payload = BytesN::random(&env);
@@ -132,6 +137,7 @@ fn test_deploy_without_sufficient_permissions() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }
@@ -154,6 +160,7 @@ fn test_auth_multi_signature_admin_and_standard() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -191,6 +198,7 @@ fn test_auth_multi_signature_only_admin_needed() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -223,6 +231,7 @@ fn test_auth_multi_signature_only_standard_needed() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -254,6 +263,7 @@ fn test_auth_admin_can_update_signers() {
         (
             vec![&env, admin_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -289,6 +299,7 @@ fn test_auth_standard_cannot_update_signers() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -336,6 +347,7 @@ fn test_auth_mixed_valid_invalid_signatures() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -377,6 +389,7 @@ fn test_auth_multiple_contexts_partial_authorization() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -413,6 +426,7 @@ fn test_auth_idempotency() {
         (
             vec![&env, admin_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -446,7 +460,11 @@ fn test_constructor_duplicate_signers() {
     let signer2 = test_signer.into_signer(&env); // Same signer key, different instance
     env.register(
         SmartAccount,
-        (vec![&env, signer1, signer2], Vec::<Address>::new(&env)),
+        (
+            vec![&env, signer1, signer2],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 }
 
@@ -459,6 +477,10 @@ fn test_constructor_different_signers_success() {
     let signer2 = test_signer2.into_signer(&env);
     env.register(
         SmartAccount,
-        (vec![&env, signer1, signer2], Vec::<Address>::new(&env)),
+        (
+            vec![&env, signer1, signer2],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 }

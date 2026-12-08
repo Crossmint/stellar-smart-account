@@ -9,6 +9,7 @@ use crate::{
         TestSignerTrait as _,
     },
 };
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::{
     Ed25519Signer, MultisigMember, MultisigSigner, Signer, SignerKey, SignerRole,
     SmartAccountInterface as _,
@@ -88,6 +89,7 @@ fn test_multisig_2_of_3_happy_path() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let ctx = vec![&env, get_token_auth_context(&env)];
@@ -111,6 +113,7 @@ fn test_multisig_all_sign() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let ctx = vec![&env, get_token_auth_context(&env)];
@@ -130,6 +133,7 @@ fn test_multisig_1_of_1() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let ctx = vec![&env, get_token_auth_context(&env)];
@@ -152,6 +156,7 @@ fn test_multisig_threshold_not_met() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let ctx = vec![&env, get_token_auth_context(&env)];
@@ -176,6 +181,7 @@ fn test_multisig_invalid_member_proof() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -218,6 +224,7 @@ fn test_multisig_unknown_member_key() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let ctx = vec![&env, get_token_auth_context(&env)];
@@ -244,6 +251,7 @@ fn test_multisig_admin_role() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -269,6 +277,7 @@ fn test_multisig_standard_role() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -302,6 +311,7 @@ fn test_multisig_invalid_threshold_zero() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }
@@ -321,6 +331,7 @@ fn test_multisig_invalid_threshold_exceeds_members() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }
@@ -338,6 +349,7 @@ fn test_multisig_invalid_duplicate_members() {
         (
             vec![&env, admin.into_signer(&env), signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }
@@ -357,6 +369,7 @@ fn test_add_and_revoke_multisig_signer() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -385,7 +398,11 @@ fn test_constructor_with_multisig_admin() {
     let (signer, id) = make_multisig_signer(&env, &[&m1, &m2], 2, SignerRole::Admin);
     let cid = env.register(
         SmartAccount,
-        (vec![&env, signer], Vec::<Address>::new(&env)),
+        (
+            vec![&env, signer],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 
     // Multisig as sole admin can authorize

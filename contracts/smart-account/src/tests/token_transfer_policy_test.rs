@@ -7,6 +7,7 @@ use crate::auth::permissions::AuthorizationCheck;
 use crate::auth::proof::SignatureProofs;
 use crate::error::Error;
 use crate::tests::test_utils::{setup, Ed25519TestSigner, TestSignerTrait as _};
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::{
     SignerKey, SignerPolicy, SignerRole, SmartAccountInterface as _, SpendTrackerKey,
     SpendingTracker, TokenTransferPolicy,
@@ -48,6 +49,7 @@ fn setup_account_with_policy(
         (
             vec![env, admin_signer, standard_signer.into_signer(env)],
             Vec::<Address>::new(env),
+            None::<PauseConfig>,
         ),
     );
     (contract_id, standard_signer)
@@ -477,6 +479,7 @@ fn test_on_revoke_cleans_up_tracker() {
         (
             vec![&env, admin_signer, standard_signer_val.clone()],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -600,6 +603,7 @@ fn setup_account_with_policies(
         (
             vec![env, admin_signer, standard_signer.into_signer(env)],
             Vec::<Address>::new(env),
+            None::<PauseConfig>,
         ),
     );
     (contract_id, standard_signer)
@@ -691,6 +695,7 @@ fn test_standard_none_signer_can_do_non_admin_operations() {
         (
             vec![&env, admin_signer, standard_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -820,6 +825,7 @@ fn test_standard_some_empty_vec_rejected() {
         (
             vec![&env, admin_signer, standard_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }

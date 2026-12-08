@@ -5,6 +5,7 @@ use crate::{
     error::Error,
     tests::test_utils::{setup, Ed25519TestSigner, TestSignerTrait as _},
 };
+use smart_account_interfaces::PauseConfig;
 use smart_account_interfaces::{SignerRole, SmartAccountInterface as _};
 
 #[test]
@@ -17,6 +18,7 @@ fn test_cannot_downgrade_last_admin() {
         (
             vec![&env, admin_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -42,6 +44,7 @@ fn test_can_downgrade_admin_if_another_admin_exists() {
         (
             vec![&env, admin1.into_signer(&env), admin2.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

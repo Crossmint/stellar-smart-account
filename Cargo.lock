@@ -1571,6 +1571,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "kill-switch-poc"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "ed25519-dalek",
+ "hex",
+ "jsonrpsee-core",
+ "jsonrpsee-http-client",
+ "ml-dsa",
+ "serde_json",
+ "sha2",
+ "soroban-sdk",
+ "stellar-strkey 0.0.15",
+ "stellar-xdr 30.0.0",
+ "tokio",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.175"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1848,6 +1866,14 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "pausable-registry"
+version = "0.0.0"
+dependencies = [
+ "smart-account-interfaces",
+ "soroban-sdk",
+]
 
 [[package]]
 name = "pem-rfc7468"
@@ -2480,6 +2506,7 @@ dependencies = [
  "ml-dsa",
  "p256",
  "passkey",
+ "pausable-registry",
  "serde",
  "serde-json-core",
  "serde_json",
