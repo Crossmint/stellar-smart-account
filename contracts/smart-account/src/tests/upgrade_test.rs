@@ -76,7 +76,7 @@ fn generate_ed25519_keypair() -> ed25519_dalek::SigningKey {
 
 /// Deploy a v1 contract with a single Ed25519 admin signer.
 /// Returns (contract_address, keypair).
-fn deploy_v1_with_ed25519_admin(env: &Env) -> (Address, ed25519_dalek::SigningKey) {
+pub(super) fn deploy_v1_with_ed25519_admin(env: &Env) -> (Address, ed25519_dalek::SigningKey) {
     let keypair = generate_ed25519_keypair();
     let pk = BytesN::from_array(env, &keypair.verifying_key().to_bytes());
 
