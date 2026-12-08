@@ -1,6 +1,6 @@
 # Kill switch interface (PoC, testnet only)
 
-Status: draft for the lead's review. Wasm hashes, bindings and costs are added in later steps (see the last section).
+Status: approved by the lead on 2026-12-07. The Wasm files and bindings are in the section "Artifacts". Costs (scenario 10) come later.
 
 ## How a paused operation is authorized
 
@@ -218,9 +218,26 @@ Simulation: recording mode does not run a contract account's `__check_auth` (sor
 4. `V1ToV2` and `V2ToV3` stay as they are. `test_v2_to_v3_data_lands_on_v4_without_pause_config` in `contracts/smart-account/src/tests/pause_test.rs` records that such a wallet has no pause config.
 5. Flags are persistent entries.
 
-## Filled in later steps
+## Artifacts
 
-- sha256 of the version 4 and registry Wasm files (step 8).
-- Path of the TypeScript bindings (step 8).
-- CPU instructions and fees for scenario 10 (step 7).
+Built from commit `a7fcd67` with `stellar contract build --package <name>` (Stellar CLI 30.0.1, rustc 1.100.1, soroban-sdk 30.0.0). `--optimize` gives the same bytes.
+
+| File | sha256 | Bytes |
+| --- | --- | --- |
+| `deploy/kill-switch-poc/wasm/smart_account_v4.wasm` | `55f818bd112f13a3e85e131bad10178f1d9624194af9b34e446e8fe681fcc539` | 56,319 |
+| `deploy/kill-switch-poc/wasm/pausable_registry.wasm` | `6cee0f02ccfaab9fd02440bef2bb151d73714497b269c5f63e44cfdf342bbe2e` | 3,435 |
+| `contracts/smart-account/testdata/smart_account_v3.wasm` (pauser account, built by the lead) | `c2f8b7db8b19a37c182bd026a8ca947ddfc0f485f66f749e9f864f8c91b9fbbb` | 55,427 |
+
+TypeScript bindings, generated with `stellar contract bindings typescript` and the `tsconfig.json` that `.github/workflows/release.yml` writes. They depend on `@stellar/stellar-sdk` `^16.0.1`.
+
+- `deploy/kill-switch-poc/bindings/smart-account-v4/src/index.ts`
+- `deploy/kill-switch-poc/bindings/pausable-registry/src/index.ts`
+
+Both Wasm files pass the tests in `contracts/smart-account/src/tests/pause_test.rs` when loaded in place of the native code: 2.0.0 and version 3 Wasm wallets upgrade to `smart_account_v4.wasm`, migrate, and need the co-signature when paused.
+
+Version 3 was built with rustc 1.94.0. Rebuilt here with rustc 1.100.1, the same source gives `ffa5ce59417b9fb6884b3438b5c8d1e184c0979761dcf611488449f60b8a2e20`. To reproduce the version 4 hash, build with rustc 1.100.1.
+
+## Still to come
+
+- CPU instructions and fees for scenario 10.
 - `contracts/smart-account/testdata/smart_account_v2.wasm` (sha256 `ceab56d1d6ff71fa089e05c8c1882b88c099aa5962b049344e032f77506fa0fc`) is built from the same contract source as tag `v2.0.0`: no contract changes between `37de033` and `v2.0.0`. Whether its hash equals the 2.0.0 release Wasm is not checked; that needs the release tarball.
