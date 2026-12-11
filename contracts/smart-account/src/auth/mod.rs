@@ -8,7 +8,7 @@
 /// ### SignerRole
 /// Defines the authorization level and restrictions for a signer:
 /// - `Admin` - Can authorize any operation, including changing signers and upgrading contracts
-/// - `Standard(Vec<SignerPolicy>)` - Can authorize any operation except changing signers and upgrading contracts; if policies are provided, any one policy that authorizes is enough, so a spending limit does not bind a signer that holds another policy which authorizes
+/// - `Standard(Option<Vec<SignerPolicy>>, u64)` - Can authorize any operation except changing signers and upgrading contracts; if policies are provided, any one policy that authorizes is enough, so a spending limit does not bind a signer that holds another policy which authorizes
 ///
 /// ### SignatureProofs
 /// A wrapper struct containing a Map<SignerKey, SignerProof> that pairs signer keys with their

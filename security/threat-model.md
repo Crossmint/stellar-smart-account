@@ -276,7 +276,7 @@ sequenceDiagram
   <tr>
     <td>Elevation of Privilege</td>
     <td>
-      <strong>Elevation.1</strong> - (Role Escalation) A standard signer exploits a vulnerability in the authorization logic to gain standard or admin privileges without proper authorization from existing admin signers. <br>
+      <strong>Elevation.1</strong> - (Role Escalation) A standard signer exploits a vulnerability in the authorization logic to bypass its policies or gain admin privileges without proper authorization from existing admin signers. <br>
       <strong>Elevation.2</strong> - (Upgrade Hijacking) A standard signer finds a way to authorize contract upgrades despite not having admin privileges, potentially installing malicious code or backdoors. <br>
       <strong>Elevation.3</strong> - (Signer Self-Elevation) A signer exploits the signer management system to modify their own role or permissions without authorization from admin signers. <br>
       <strong>Elevation.4</strong> - (Emergency Access) An attacker exploits emergency or recovery mechanisms intended for legitimate account recovery to gain unauthorized admin access to the smart account. <br>
