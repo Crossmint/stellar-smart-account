@@ -22,7 +22,7 @@ The key innovation is moving from Stellar's traditional "signature + threshold" 
 | Signer Type | Permissions & Capabilities |
 |---|---|
 | **Admin Signers** | • Can authorize any transaction for the wallet<br>• Full control over signer configuration (add, update, revoke signers)<br>• Can authorize contract upgrades<br>• Cannot be revoked (prevents account lockout) |
-| **Standard Signers** | • Can authorize most transactions<br>• Cannot modify signer configuration or upgrade the contract<br>• Ideal for day-to-day operations while maintaining security boundaries<br>• Optional policy-based restrictions for controlled access<br>• Perfect for delegating permissions to AI agents, automated systems, or third-party services<br>• Support for granular permissions such as:<br>&nbsp;&nbsp;- Token spending limits<br>&nbsp;&nbsp;- Contract interaction deny-listing<br>&nbsp;&nbsp;- Time-based restrictions<br>&nbsp;&nbsp;- Custom authorization policies<br>• Extensible framework for adding new permission types |
+| **Standard Signers** | • Can authorize most transactions<br>• Cannot modify signer configuration or upgrade the contract<br>• Ideal for day-to-day operations while maintaining security boundaries<br>• Optional policy-based restrictions for controlled access<br>• Perfect for delegating permissions to AI agents, automated systems, or third-party services<br>• Support for granular permissions such as:<br>&nbsp;&nbsp;- Token spending limits and recipient allowlists (`TokenTransferPolicy`)<br>&nbsp;&nbsp;- Signer expiration<br>&nbsp;&nbsp;- Custom authorization in an external policy contract (`ExternalPolicy`)<br>• Extensible framework for adding new permission types |
 
 #### 🔐 **Multi-Signature Algorithm Support**
 
@@ -31,7 +31,7 @@ The key innovation is moving from Stellar's traditional "signature + threshold" 
 | **Ed25519 Signatures** | • Traditional cryptographic signatures<br>• Backward compatible with existing Stellar tooling |
 | **Secp256r1 Signatures** | • Standard NIST P-256 curve signatures<br>• Can be used with hardware security modules |
 | **WebAuthn Signatures** | • Enables **Passkey/WebAuthn** authentication flows<br>• Provides better user experience through biometric authentication<br>• Supports hardware security keys and platform authenticators<br>• Identified by a key_id (Bytes) and secp256r1 public key |
-| **Multisig (M-of-N)** | • Threshold-based multi-party signatures<br>• Members can use Ed25519, Secp256r1, or WebAuthn keys<br>• Configurable threshold for required signatures |
+| **Multisig (M-of-N)** | • Threshold-based multi-party signatures<br>• Members can use Ed25519, Secp256r1, WebAuthn, ML-DSA-65, or ML-DSA-87 keys<br>• Configurable threshold for required signatures |
 
 This dual signature support allows the smart account to bridge traditional crypto workflows with modern web authentication standards, making it more accessible to mainstream users while maintaining the security guarantees expected in the Stellar ecosystem.
 
@@ -44,32 +44,35 @@ This dual signature support allows the smart account to bridge traditional crypt
 
 The Smart Account implements a strict security model with the following core principles:
 
-1. **Universal Authorization Requirement**: Every execution context (transaction operation) MUST be authorized by at least one signer with sufficient permissions
+1. **Universal Authorization Requirement**: At least one signer with sufficient permissions MUST authorize the full set of execution contexts (transaction operations)
 2. **Cryptographic Integrity**: All signatures provided MUST be cryptographically valid and verifiable
 3. **Hierarchical Permission Model**: Authorization success depends on the signer's role and the operation being performed
 
 **Step-by-Step Authorization Process:**
 
 1. **Signature Validation Phase**
+   - Load each signing key from the smart account's signer registry (reject if a key is not found)
+   - Reject the entire transaction if any signer is expired
    - Verify all provided signatures are cryptographically correct (Ed25519, Secp256r1, WebAuthn, or Multisig)
-   - Confirm all signing keys exist in the smart account's signer registry
    - Reject the entire transaction if any signature is invalid
 
 2. **Authorization Check Phase**
-   - For each execution context in the transaction:
-     - Iterate through all verified signers until one with sufficient permissions is found
+   - Evaluate each verified signer once against the full set of execution contexts, admin signers first:
        - **Admin Signers**: Automatically authorized for all operations
-       - **Standard Signers**: Authorized for non-admin operations only
-       - **Standard Signers with Policies**: Subject to policy evaluation (spending limits, time restrictions, etc.)
-   - **Critical Security Guarantee**: If NO signer with sufficient permissions is found for ANY context, the entire transaction fails
+       - **Standard Signers**: Authorized only if no context is an admin operation
+       - **Standard Signers with Policies**: Also need one policy that authorizes the full set of contexts. Each policy grants authorization on its own, so a spending limit does not bind a signer that holds another policy which authorizes.
+   - **Critical Security Guarantee**: If NO signer authorizes the full set of contexts, the entire transaction fails
 
 3. **Early Exit Optimization**
-   - Authorization stops immediately when the first valid signer is found for each context
+   - Authorization stops immediately when the first signer authorizes
    - This prevents unnecessary computation while maintaining security guarantees
+
+4. **Plugin Notification**
+   - The account calls `on_auth` on each installed plugin. A plugin that rejects fails the entire transaction
 
 **Security Model Summary:**
 - **Fail-Safe Default**: Deny all operations unless explicitly authorized
-- **No Partial Success**: All contexts must be authorized or the entire transaction fails
+- **No Partial Success**: One signer must authorize all contexts or the entire transaction fails
 - **Cryptographic Foundation**: All authorization decisions are based on verified signatures using Stellar battle-tested cryptographic primitives
 - **Role-Based Access Control**: Different signer types have different authorization capabilities
 
@@ -86,6 +89,7 @@ sequenceDiagram
     participant Storage as Contract Storage
     participant Signer as Signer Implementation
     participant Policy as Policy System
+    participant Plugin
     
     Note over User, Policy: Transaction Initiation
     User->>TokenContract: Submit transaction with authorization
@@ -108,24 +112,23 @@ sequenceDiagram
         note right of User: End flow
     end
     
-    Note over SmartAccount, Storage: Step 2: Pre-validate Signer Existence
-    loop For each (signer_key, _) in signature_proofs
-        SmartAccount->>Storage: has(signer_key)
-        Storage-->>SmartAccount: Boolean result
+    Note over SmartAccount, Signer: Step 2: Load Signers & Verify Signatures
+    loop For each (signer_key, proof) in signature_proofs
+        SmartAccount->>Storage: get<SignerKey, Signer>(signer_key)
+        Storage-->>SmartAccount: Signer or none
         alt Signer not found
             SmartAccount-->>Runtime: Error: SignerNotFound
             Runtime-->>TokenContract: Authorization failed
             TokenContract-->>User: Transaction failed
             note right of User: End flow
+        else Signer expired
+            SmartAccount-->>Runtime: Error: SignerExpired
+            Runtime-->>TokenContract: Authorization failed
+            TokenContract-->>User: Transaction failed
+            note right of User: End flow
         end
-    end
-    
-    Note over SmartAccount, Signer: Step 3: Verify Signatures & Cache Signers
-    loop For each (signer_key, proof) in signature_proofs
-        SmartAccount->>Storage: get<SignerKey, Signer>(signer_key)
-        Storage-->>SmartAccount: Return signer object
         SmartAccount->>Signer: verify(signature_payload, proof)
-        
+
         alt Signature verification
             Signer->>Signer: Cryptographic signature validation
             alt Ed25519 signature
@@ -146,63 +149,66 @@ sequenceDiagram
                 note right of User: End flow
             else Signature valid
                 Signer-->>SmartAccount: Signature verified
-                SmartAccount->>SmartAccount: Cache verified signer
+                SmartAccount->>SmartAccount: Keep signer in the admin or standard list
             end
         end
     end
     
-    Note over SmartAccount, Policy: Step 4: Authorization Check with Early Exit
-    loop For each auth_context in auth_contexts
-        SmartAccount->>SmartAccount: context_authorized = false
-        
-        loop For each verified signer (early exit on success)
-            SmartAccount->>SmartAccount: Get cached signer
-            SmartAccount->>Signer: role.is_authorized(env, context)
-            
-            alt Admin Role
-                Signer-->>SmartAccount: Always authorized
-                SmartAccount->>SmartAccount: context_authorized = true
-                SmartAccount->>SmartAccount: Break inner loop (early exit)
-                
-            else Standard Role
-                Signer->>Signer: Check if operation is admin-only
-                alt Admin operation (contract = current_contract_address)
-                    Signer-->>SmartAccount: Not authorized
-                else Non-admin operation
-                    Signer-->>SmartAccount: Authorized
-                    SmartAccount->>SmartAccount: context_authorized = true
-                    SmartAccount->>SmartAccount: Break inner loop (early exit)
+    Note over SmartAccount, Policy: Step 3: Authorization Check with Early Exit
+    loop For each verified signer, admins first (early exit on success)
+        SmartAccount->>Signer: is_authorized(env, signer_key, auth_contexts)
+
+        alt Admin Role
+            Signer-->>SmartAccount: Always authorized
+            SmartAccount->>SmartAccount: Stop (early exit)
+
+        else Standard Role
+            Signer->>Signer: Check if any context is an admin operation
+            alt Admin operation (contract = current_contract_address)
+                Signer-->>SmartAccount: Not authorized
+            else No admin operation
+                Signer-->>SmartAccount: Authorized
+                SmartAccount->>SmartAccount: Stop (early exit)
+            end
+
+        else Standard Role with Policies
+            Signer->>Signer: Check if any context is an admin operation
+            alt Admin operation
+                Signer-->>SmartAccount: Not authorized (standard signers cannot do admin ops)
+            else No admin operation
+                loop For each policy in signer.role.policies (stop at first that authorizes)
+                    Signer->>Policy: policy.is_authorized(env, signer_key, contexts)
                 end
-                
-            else Standard Role with Policies
-                Signer->>Signer: Check if admin operation
-                alt Admin operation
-                    Signer-->>SmartAccount: Not authorized (standard signers cannot do admin ops)
-                else Non-admin operation
-                    loop For each policy in signer.role.policies (stop at first that authorizes)
-                        Signer->>Policy: policy.is_authorized(env, signer_key, contexts)
-                    end
-                    Note over Signer,Policy: Each policy grants authorization on its own. A spending limit does not bind a signer that holds another policy which authorizes.
-                    
-                    alt Any policy authorizes
-                        Signer-->>SmartAccount: Authorized
-                        SmartAccount->>SmartAccount: context_authorized = true
-                        SmartAccount->>SmartAccount: Break inner loop (early exit)
-                    else No policy authorizes
-                        Signer-->>SmartAccount: Not authorized
-                    end
+                Note over Signer,Policy: Each policy grants authorization on its own. A spending limit does not bind a signer that holds another policy which authorizes.
+
+                alt Any policy authorizes
+                    Signer-->>SmartAccount: Authorized
+                    SmartAccount->>SmartAccount: Stop (early exit)
+                else No policy authorizes
+                    Signer-->>SmartAccount: Not authorized
                 end
             end
         end
-        
-        alt context_authorized == false
-            SmartAccount-->>Runtime: Error: InsufficientPermissions
+    end
+
+    alt No signer authorized
+        SmartAccount-->>Runtime: Error: InsufficientPermissions
+        Runtime-->>TokenContract: Authorization failed
+        TokenContract-->>User: Transaction failed
+        note right of User: End flow
+    end
+
+    Note over SmartAccount, Plugin: Step 4: Notify Plugins
+    loop For each installed plugin
+        SmartAccount->>Plugin: on_auth(smart_account_address, auth_contexts)
+        alt Plugin rejects
+            SmartAccount-->>Runtime: Error: PluginOnAuthFailed
             Runtime-->>TokenContract: Authorization failed
             TokenContract-->>User: Transaction failed
             note right of User: End flow
         end
     end
-    
+
     Note over SmartAccount, User: Success Flow
     SmartAccount-->>Runtime: Authorization successful
     Runtime-->>TokenContract: Authorization granted
@@ -364,10 +370,10 @@ sequenceDiagram
     <td>Elevation of Privilege</td>
     <td>
       <strong>Elevation.1</strong><br>
-      <strong>E1R1</strong> - Implement and enforce a strict, hierarchical role-based access control (RBAC) model. Protect all administrative functions, including role modifications, with an `require_admin` check that ensures only admin signers can authorize them.
+      <strong>E1R1</strong> - Implement and enforce a strict, hierarchical role-based access control (RBAC) model. Protect all administrative functions, including role modifications, with `env.current_contract_address().require_auth()`. `__check_auth` rejects a standard signer when a context targets the account contract, so only admin signers can authorize them.
       <br><br>
       <strong>Elevation.2</strong><br>
-      <strong>E2R1</strong> - Protect the `upgrade` function with the same `require_admin` check as other sensitive operations. This prevents standard signers from authorizing code changes.
+      <strong>E2R1</strong> - Protect the `upgrade` function with the same `env.current_contract_address().require_auth()` check as other sensitive operations. This prevents standard signers from authorizing code changes.
       <br><br>
       <strong>Elevation.3</strong><br>
       <strong>E3R1</strong> - Restrict all signer management functions (add, update, remove) to admin signers. Ensure the logic prevents a signer from modifying their own permissions unless they are already an admin.

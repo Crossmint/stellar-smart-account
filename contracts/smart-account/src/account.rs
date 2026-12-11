@@ -566,7 +566,7 @@ impl CustomAccountInterface for SmartAccount {
     ///
     /// This function implements the account's authorization logic with optimizations for Stellar costs:
     /// 1. Verifies that all provided signatures are cryptographically valid
-    /// 2. Checks that at least one authorized signer has approved each operation
+    /// 2. Checks that at least one signer authorizes the full set of operations
     /// 3. Ensures signers have the required permissions for the requested operations
     ///
     ///

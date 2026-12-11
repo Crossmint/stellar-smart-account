@@ -11,8 +11,8 @@ use smart_account_interfaces::{
 /// Authorization check for `ExternalPolicy`. The wallet forwards the
 /// evaluating `signer_key` so the external contract can differentiate
 /// between signers sharing the same permission contract, and uses
-/// `try_is_authorized` to contain panics and ABI mismatches. It does not
-/// contain CPU or memory budget exhaustion, which aborts `__check_auth`.
+/// `try_is_authorized` to contain panics and ABI mismatches. Resource-limit errors such as budget
+/// exhaustion and out-of-footprint storage access are not contained and abort `__check_auth`.
 ///
 /// `try_*` returns `Result<Result<(), ConversionError>, Result<PolicyError, InvokeError>>`:
 ///   - `Ok(Ok(()))`         contract returned `Ok(())`         → authorized

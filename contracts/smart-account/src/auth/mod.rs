@@ -27,18 +27,18 @@
 ///
 /// ### AuthorizationCheck
 /// Core trait for authorization checking. Implementations must provide:
-/// - `is_authorized(&self, env: &Env, context: &Context) -> bool` - Determines if an operation
-///   is authorized based on the execution context.
+/// - `is_authorized(&self, env: &Env, signer_key: &SignerKey, context: &Vec<Context>) -> bool` -
+///   Determines if the signer authorizes the full set of execution contexts.
 ///
 /// ### SignatureVerifier
 /// Trait for cryptographic signature verification. Implementations must provide:
-/// - `verify(&self, env: &Env, payload: &BytesN<32>, proof: &SignerProof) -> Result<(), Error>`
+/// - `verify(&self, env: &Env, payload: &Hash<32>, proof: &SignerProof) -> Result<(), Error>`
 ///   Verifies a signature proof against a payload hash. Used by Signer and specific signer types.
 ///
 /// ### PolicyCallback
-/// Trait for validating initialization parameters in signing policies. Implementations must provide:
-/// - `check(&self, env: &Env) -> Result<(), Error>` - Validates that policy parameters are
-///   correct and feasible at initialization time. Used by SignerPolicy and policy implementations.
+/// Trait for policy lifecycle callbacks. Implementations must provide:
+/// - `on_add`, `on_update` and `on_revoke` - Run when a policy is added to, updated on, or
+///   revoked from a signer. Used by SignerPolicy and policy implementations.
 ///
 /// ## Architecture
 ///
@@ -49,7 +49,7 @@
 /// 4. **Proofs** provide cryptographic evidence for authorization
 ///
 /// This allows for flexible authorization schemes from simple admin access to complex
-/// multi-signature accounts with time-based and contract-specific restrictions.
+/// multi-signature accounts with token-transfer and external-policy restrictions.
 pub mod core;
 pub mod permissions;
 pub mod policy;

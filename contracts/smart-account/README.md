@@ -202,7 +202,7 @@ let restricted_signer = Signer::Ed25519(
 - **Reusability**: Share policy logic across multiple smart accounts
 - **Upgradability**: Update policy logic without upgrading the smart account
 - **Modularity**: Separate complex authorization logic into dedicated contracts
-- **Composability**: Combine multiple external policies for complex rules
+- **Composability**: A signer can hold several external policies. Each added policy widens what the signer can do, because any one policy that authorizes is enough
 
 ### Example: Custom External Policy Contract
 
@@ -475,65 +475,59 @@ sequenceDiagram
     Note over SmartAccount: Step 1: Validate signature proofs
     SmartAccount->>SmartAccount: Check signature_proofs not empty
     
-    Note over SmartAccount: Step 2: Pre-validate signer existence
-    loop For each (signer_key, _) in signature_proofs
-        SmartAccount->>Storage: has(signer_key)
-        Storage-->>SmartAccount: Exists/Not found
+    Note over SmartAccount: Step 2: Load signers and verify signatures
+    loop For each (signer_key, proof) in signature_proofs
+        SmartAccount->>Storage: get(signer_key)
+        Storage-->>SmartAccount: Signer or none
         alt Signer not found
             SmartAccount-->>SorobanRuntime: Error: SignerNotFound
             SorobanRuntime-->>Client: Transaction failure
+        else Signer expired
+            SmartAccount-->>SorobanRuntime: Error: SignerExpired
+            SorobanRuntime-->>Client: Transaction failure
         end
-    end
-    
-    Note over SmartAccount: Step 3: Verify signatures and cache signers
-    loop For each (signer_key, proof) in signature_proofs
-        SmartAccount->>Storage: get_signer(signer_key)
-        Storage-->>SmartAccount: Return signer (safe after has() check)
         SmartAccount->>Signer: verify(signature_payload, proof)
         Signer-->>SmartAccount: Signature valid/invalid
-        SmartAccount->>SmartAccount: Cache verified signer
+        SmartAccount->>SmartAccount: Keep signer in the admin or standard list
     end
-    
-    Note over SmartAccount: Step 4: Check permissions with early exit
-    loop For each auth_context
-        SmartAccount->>SmartAccount: context_authorized = false
-        loop For each (signer_key, _) in signature_proofs
-            SmartAccount->>SmartAccount: Get cached signer
-            SmartAccount->>Signer: role.is_authorized(context)
-            
-            alt Signer role is Admin
-                Signer-->>SmartAccount: Authorized
-                SmartAccount->>SmartAccount: context_authorized = true, break loop
-            else Signer role is Standard
-                Signer->>Signer: Check if operation is admin-only
-                Signer-->>SmartAccount: Authorized/Denied
-                alt Authorized
-                    SmartAccount->>SmartAccount: context_authorized = true, break loop
+
+    Note over SmartAccount: Step 3: Check permissions with early exit
+    loop For each verified signer, admins first
+        SmartAccount->>Signer: is_authorized(env, signer_key, auth_contexts)
+
+        alt Signer role is Admin
+            Signer-->>SmartAccount: Authorized
+            SmartAccount->>SmartAccount: Stop (early exit)
+        else Signer role is Standard
+            Signer->>Signer: Check signer expiration
+            Signer->>Signer: Check if any context is admin-only
+            Signer-->>SmartAccount: Authorized/Denied
+            alt Authorized
+                SmartAccount->>SmartAccount: Stop (early exit)
+            end
+        else Signer role is Standard with policies
+            Signer->>Signer: Check signer expiration
+            Signer->>Signer: Check if any context is admin-only
+            alt Admin operation
+                Signer-->>SmartAccount: Not authorized
+            else No admin operation
+                loop For each policy (short-circuit on first match)
+                    Signer->>Policy: policy.is_authorized(env, signer_key, contexts)
+                    Policy-->>Signer: Policy result
                 end
-            else Signer role is Standard with policies
-                Signer->>Signer: Check if operation is admin-only
-                alt Admin operation
-                    Signer-->>SmartAccount: Not authorized
-                else Non-admin operation
-                    Signer->>Signer: Check signer expiration
-                    loop For each policy (short-circuit on first match)
-                        Signer->>Policy: policy.is_authorized(env, signer_key, contexts)
-                        Policy-->>Signer: Policy result
-                    end
-                    Signer-->>SmartAccount: Any policy authorizes (OR logic) / None authorize
-                    alt Any policy authorizes
-                        SmartAccount->>SmartAccount: context_authorized = true, break loop
-                    end
+                Signer-->>SmartAccount: Any policy authorizes (OR logic) / None authorize
+                alt Any policy authorizes
+                    SmartAccount->>SmartAccount: Stop (early exit)
                 end
             end
         end
-        alt context_authorized == false
-            SmartAccount-->>SorobanRuntime: Error: InsufficientPermissions
-            SorobanRuntime-->>Client: Transaction failure
-        end
     end
-    
-    Note over SmartAccount: Step 5: Notify plugins
+    alt No signer authorized
+        SmartAccount-->>SorobanRuntime: Error: InsufficientPermissions
+        SorobanRuntime-->>Client: Transaction failure
+    end
+
+    Note over SmartAccount: Step 4: Notify plugins
     loop For each installed plugin
         SmartAccount->>Plugin: on_auth(source, contexts)
         Plugin-->>SmartAccount: Plugin callback completed
@@ -617,7 +611,7 @@ Contract upgrades are controlled by the Smart Account's role-based permission sy
 |-------------|-------------------|-------------|
 | **Admin** | ✅ **Authorized** | Can authorize any operation including contract upgrades |
 | **Standard** | ❌ **Denied** | Cannot modify signers or upgrade contracts |
-| **Standard with Policies** | ❌ **Denied** | Subject to policy restrictions, typically cannot upgrade |
+| **Standard with Policies** | ❌ **Denied** | Policies cannot grant upgrade permission |
 
 The upgrade authorization follows the same `__check_auth` flow as other operations:
 
@@ -638,21 +632,30 @@ sequenceDiagram
     participant Soroban as Soroban Runtime
     participant Storage as Contract Storage
     
-    Admin->>SW: Initiate upgrade with new WASM hash
+    Admin->>SW: upgrade(new_wasm_hash)
     SW->>SW: __check_auth(upgrade_operation)
-    
+
     Note over SW: Verify admin authorization
     SW->>SW: Check signer role == Admin
-    SW->>Admin: Authorization confirmed
-    
+
+    SW->>Storage: Read MIGRATING flag
+    alt Migration pending
+        SW-->>Admin: Error: MigrationAlreadyPending
+    end
+    SW->>Storage: Set MIGRATING = true
+
     SW->>Soroban: update_current_contract(Wasm(new_wasm_hash))
     Soroban->>Storage: Preserve existing contract state
     Soroban->>Soroban: Replace WASM bytecode
     Soroban->>Soroban: Emit SYSTEM upgrade event
-    
-    Soroban-->>SW: Upgrade completed
-    SW-->>Admin: Upgrade successful
-    
+    Soroban-->>SW: WASM replaced
+
+    Admin->>SW: migrate(migration_data)
+    SW->>SW: __check_auth(migrate_operation)
+    SW->>Storage: Run data migration
+    SW->>Storage: Set MIGRATING = false
+    SW-->>Admin: Upgrade completed
+
     Note over SW: Contract address unchanged, state preserved
 ```
 
@@ -663,6 +666,7 @@ sequenceDiagram
 3. **State Preservation**: Contract storage remains intact across upgrades
 4. **Audit Trail**: Soroban system events provide upgrade history
 5. **Rollback Capability**: An Admin can call `upgrade()` with a previous WASM hash, with these limits:
+   - `upgrade()` fails with `MigrationAlreadyPending` while a migration is pending. Complete the pending migration with `migrate()` first.
    - ML-DSA signers cannot authenticate under a WASM that predates them. A multisig with an ML-DSA member can authenticate there only with members stored before its first ML-DSA member.
    - Under a WASM that knows only `ExternalValidatorPolicy` (v2.0.0), Standard signers with an `ExternalPolicy` entry cannot be revoked or updated. They fail authorization whenever that entry is evaluated.
    - A rollback to a WASM that has the pending-migration guard but does not accept stored version 3 in `migrate()` is permanent.
@@ -750,7 +754,7 @@ The Smart Account architecture is designed to support AI agent integration throu
 - **Signer Expiration**: Temporary access grants with configurable expiration timestamps
 - **Token Spending Limits**: Restrict agents to specific token transfers with cumulative limits and reset windows
 - **Recipient Allowlists**: Restrict agents to sending tokens only to approved addresses
-- **Policy Composition**: Combine multiple policies for complex authorization rules
+- **Policy Composition**: A signer can hold several policies. Each added policy widens what the signer can do, so a spending limit does not bind a signer that holds another policy that authorizes
 
 This enables secure automation while maintaining fine-grained control over agent capabilities, making it suitable for both human users and AI-driven applications in the Crossmint ecosystem.
 
