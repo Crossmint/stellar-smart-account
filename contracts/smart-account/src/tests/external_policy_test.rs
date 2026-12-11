@@ -497,17 +497,13 @@ fn rejecting_on_add_fails_signer_registration() {
         0,
     ))
     .into_signer(&env);
+    let contract_id = env.register(SmartAccount, (vec![&env, admin], Vec::<Address>::new(&env)));
 
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        env.register(
-            SmartAccount,
-            (vec![&env, admin, standard], Vec::<Address>::new(&env)),
-        );
-    }));
-    assert!(
-        result.is_err(),
-        "registration must fail when on_add rejects"
-    );
+    env.mock_all_auths();
+    let result = env.as_contract(&contract_id, || SmartAccount::add_signer(&env, standard));
+
+    assert_eq!(result, Err(Error::PolicyClientInitializationError));
+    assert_eq!(callback_failed_event_count(&env, &mock_id), 0);
 }
 
 #[test]
@@ -522,14 +518,13 @@ fn panicking_on_add_fails_signer_registration() {
         0,
     ))
     .into_signer(&env);
+    let contract_id = env.register(SmartAccount, (vec![&env, admin], Vec::<Address>::new(&env)));
 
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        env.register(
-            SmartAccount,
-            (vec![&env, admin, standard], Vec::<Address>::new(&env)),
-        );
-    }));
-    assert!(result.is_err(), "registration must fail when on_add panics");
+    env.mock_all_auths();
+    let result = env.as_contract(&contract_id, || SmartAccount::add_signer(&env, standard));
+
+    assert_eq!(result, Err(Error::PolicyClientInitializationError));
+    assert_eq!(callback_failed_event_count(&env, &mock_id), 0);
 }
 
 #[test]
