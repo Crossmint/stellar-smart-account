@@ -31,7 +31,7 @@ impl Authorizer {
         let mut standard_signers = Vec::new(env);
 
         for (signer_key, proof) in proof_map.iter() {
-            let signer = load_signer(env, &signer_key).ok_or(Error::SignerNotFound)?;
+            let signer = load_signer(env, &signer_key)?.ok_or(Error::SignerNotFound)?;
 
             // Reject expired signers early, before expensive signature verification
             if signer.is_expired(env) {

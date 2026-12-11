@@ -206,7 +206,7 @@ impl SmartAccountInterface for SmartAccount {
 
         let key = signer.clone().into();
         let storage = Storage::persistent();
-        let old_signer = load_signer(env, &key).ok_or(SmartAccountError::SignerNotFound)?;
+        let old_signer = load_signer(env, &key)?.ok_or(SmartAccountError::SignerNotFound)?;
 
         // Handle role transitions: admin count and policy lifecycle callbacks
         Self::handle_role_transition(env, &key, &old_signer.role(), &signer.role())?;
@@ -225,7 +225,7 @@ impl SmartAccountInterface for SmartAccount {
         let storage = Storage::persistent();
 
         let signer_to_revoke =
-            load_signer(env, &signer_key).ok_or(SmartAccountError::SignerNotFound)?;
+            load_signer(env, &signer_key)?.ok_or(SmartAccountError::SignerNotFound)?;
 
         if signer_to_revoke.role() == SignerRole::Admin {
             return Err(SmartAccountError::CannotRevokeAdminSigner);
@@ -241,7 +241,7 @@ impl SmartAccountInterface for SmartAccount {
     }
 
     fn get_signer(env: &Env, signer_key: SignerKey) -> Result<Signer, SmartAccountError> {
-        load_signer(env, &signer_key).ok_or(SmartAccountError::SignerNotFound)
+        load_signer(env, &signer_key)?.ok_or(SmartAccountError::SignerNotFound)
     }
 
     fn has_signer(env: &Env, signer_key: SignerKey) -> Result<bool, SmartAccountError> {

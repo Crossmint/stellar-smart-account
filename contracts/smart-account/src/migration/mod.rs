@@ -1,16 +1,12 @@
-use soroban_sdk::{contracttype, panic_with_error, Env, Vec};
+use soroban_sdk::{contracttype, panic_with_error, Env};
 
 use crate::config::{CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION};
 use crate::error::Error;
 
 pub mod v1_to_v2;
 pub mod v1_types;
-pub mod v2_to_v3;
-pub mod v2_types;
 
-use smart_account_interfaces::SignerKey;
 use v1_to_v2::{migrate_v1_to_v2, V1ToV2MigrationData};
-use v2_to_v3::migrate_v2_to_v3;
 
 /// Versioned migration data enum.
 ///
@@ -21,7 +17,7 @@ use v2_to_v3::migrate_v2_to_v3;
 #[derive(Clone, Debug, PartialEq)]
 pub enum MigrationData {
     V1ToV2(V1ToV2MigrationData),
-    V2ToV3(Vec<SignerKey>),
+    V2ToV3,
     /// Completes an upgrade that keeps the stored version. Changes no data.
     None,
 }
@@ -52,9 +48,7 @@ pub fn run_migration(env: &Env, data: &MigrationData) {
 
     let result = match (version, data) {
         (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
-        (2 | 3, MigrationData::V2ToV3(signers_to_migrate)) => {
-            migrate_v2_to_v3(env, signers_to_migrate)
-        }
+        (2, MigrationData::V2ToV3) => Ok(()),
         (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
         _ => panic_with_error!(env, Error::MigrationVersionMismatch),
     };

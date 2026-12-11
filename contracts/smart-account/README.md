@@ -2,7 +2,7 @@
 
 To minimize per-call fees while keeping important state durable:
 - Plugins registry (PLUGINS_KEY): Instance storage. It is read on every call inside __check_auth, so bundling it with the contract entry avoids extra reads.
-- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry without the `V3` tag is read as a v3-layout `Signer` and gets the tag on its next write. A later layout change can convert `V3` entries on read, without a key list. Tools that read signer ledger entries directly must unwrap the tag.
+- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry without the `V3` tag was written by an older version. Each read decodes it with the older layout and converts it to a v3 `Signer`. A read does not write: the entry gets the tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept both layouts.
 - Admin count (ADMIN_COUNT_KEY): Persistent storage.
 - Migration flag (MIGRATING): Instance storage.
 
@@ -602,7 +602,7 @@ Key characteristics of Soroban contract upgrades:
 - **Contract address remains unchanged** - No proxy contracts needed
 - **State preservation** - Contract storage persists across upgrades
 - **Atomic operation** - Upgrade succeeds or fails completely
-- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3(keys)` with the key of each signer that holds a `TokenTransferPolicy`. A signer with a policy that is not in the list cannot authorize, be updated or be revoked. To recover it, call `upgrade` with the same WASM hash, then `migrate(V2ToV3(keys))` with the missed keys. A v2.0.0 signer with an `ExternalValidatorPolicy` is the exception: v3 cannot decode it, a `V2ToV3` call that lists it aborts, and recovery cannot repair it (FIND-002, risk accepted; no such signer on mainnet on 2026-12-11)
+- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3`. It sets the version to 3 and changes no signer data, and it is rejected on a version 3 account. Signers that v2 stored are converted on each read: a `TokenTransferPolicy` without a limit becomes `SpendingLimit::Unlimited`, one without an allowlist becomes `AllowedRecipients::Any`, and spent amounts are kept. A v2.0.0 `ExternalValidatorPolicy` is read as `SignerPolicy::ExternalPolicy` with the same address. Such a signer can be revoked and updated. Authorization through a policy contract that has the pre-v3 interface fails closed, until `update_signer` replaces the policy
 - **Event emission** - System events track old and new WASM references
 
 ### Permission Requirements
