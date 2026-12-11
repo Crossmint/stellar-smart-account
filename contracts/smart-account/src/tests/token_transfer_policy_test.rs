@@ -6,7 +6,9 @@ use crate::account::SmartAccount;
 use crate::auth::permissions::AuthorizationCheck;
 use crate::auth::proof::SignatureProofs;
 use crate::error::Error;
-use crate::tests::test_utils::{setup, Ed25519TestSigner, TestSignerTrait as _};
+use crate::tests::test_utils::{
+    register_stellar_asset, setup, Ed25519TestSigner, TestSignerTrait as _,
+};
 use smart_account_interfaces::{
     SignerKey, SignerPolicy, SignerRole, SmartAccountInterface as _, SpendTrackerKey,
     SpendingTracker, TokenTransferPolicy,
@@ -81,7 +83,7 @@ fn check_auth(
 #[test]
 fn test_transfer_within_limit() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -93,7 +95,7 @@ fn test_transfer_within_limit() {
 #[test]
 fn test_transfer_exceeds_limit() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -106,7 +108,7 @@ fn test_transfer_exceeds_limit() {
 #[test]
 fn test_transfer_at_exact_limit() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -118,7 +120,7 @@ fn test_transfer_at_exact_limit() {
 #[test]
 fn test_zero_amount_transfer() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -134,7 +136,7 @@ fn test_zero_amount_transfer() {
 #[test]
 fn test_cumulative_spending_second_transfer_exceeds() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -153,7 +155,7 @@ fn test_cumulative_spending_second_transfer_exceeds() {
 #[test]
 fn test_cumulative_spending_multiple_within_limit() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -178,7 +180,7 @@ fn test_cumulative_spending_multiple_within_limit() {
 #[test]
 fn test_batch_transfer_cumulative_in_single_auth() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -203,7 +205,7 @@ fn test_reset_window_resets_spending() {
     let env = setup();
     env.ledger().set_timestamp(1000);
 
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(500));
     policy.reset_window_secs = 60; // 60 second window
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -232,7 +234,7 @@ fn test_reset_window_does_not_reset_before_elapsed() {
     let env = setup();
     env.ledger().set_timestamp(1000);
 
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(500));
     policy.reset_window_secs = 60;
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -261,7 +263,7 @@ fn test_expired_policy_denied() {
     let env = setup();
     env.ledger().set_timestamp(1000);
 
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
     policy.expiration = 2000; // expires at timestamp 2000
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -284,7 +286,7 @@ fn test_no_expiration_always_valid() {
     let env = setup();
     env.ledger().set_timestamp(1_000_000_000);
 
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000)); // expiration = 0
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -300,7 +302,7 @@ fn test_no_expiration_always_valid() {
 #[test]
 fn test_wrong_token_denied() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let wrong_token = Address::generate(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -314,7 +316,7 @@ fn test_wrong_token_denied() {
 #[test]
 fn test_wrong_function_denied() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -334,7 +336,7 @@ fn test_wrong_function_denied() {
 #[test]
 fn test_mixed_contexts_denied() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let other_contract = Address::generate(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -361,7 +363,7 @@ fn test_mixed_contexts_denied() {
 #[test]
 fn test_allowlist_allowed_recipient() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let allowed = Address::generate(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
     policy.allowed_recipients = Some(vec![&env, allowed.clone()]);
@@ -374,7 +376,7 @@ fn test_allowlist_allowed_recipient() {
 #[test]
 fn test_allowlist_disallowed_recipient() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let allowed = Address::generate(&env);
     let disallowed = Address::generate(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
@@ -389,7 +391,7 @@ fn test_allowlist_disallowed_recipient() {
 #[test]
 fn test_no_allowlist_allows_any_recipient() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000)); // None = no restriction on recipients
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -404,7 +406,7 @@ fn test_no_allowlist_allows_any_recipient() {
 #[test]
 fn test_empty_allowlist_denies_all_recipients() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
     policy.allowed_recipients = Some(Vec::new(&env)); // Some([]) = deny all transfers
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -421,7 +423,7 @@ fn test_empty_allowlist_denies_all_recipients() {
 #[test]
 fn test_allowlist_multiple_recipients() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let allowed_1 = Address::generate(&env);
     let allowed_2 = Address::generate(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
@@ -444,7 +446,7 @@ fn test_allowlist_multiple_recipients() {
 #[test]
 fn test_on_add_initializes_tracker() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
 
     // Register account with the policy (triggers on_add)
@@ -461,7 +463,7 @@ fn test_on_add_initializes_tracker() {
 #[test]
 fn test_on_revoke_cleans_up_tracker() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
 
     let signer_policy = SignerPolicy::TokenTransferPolicy(policy.clone());
@@ -507,7 +509,7 @@ fn test_on_revoke_cleans_up_tracker() {
 #[should_panic(expected = "#80")]
 fn test_on_add_rejects_zero_limit() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
     policy.limit = Some(0); // Invalid
 
@@ -519,7 +521,7 @@ fn test_on_add_rejects_zero_limit() {
 #[should_panic(expected = "#80")]
 fn test_on_add_rejects_negative_limit() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
     policy.limit = Some(-1); // Invalid
 
@@ -531,7 +533,7 @@ fn test_on_add_rejects_negative_limit() {
 fn test_on_add_rejects_past_expiration() {
     let env = setup();
     env.ledger().set_timestamp(1000);
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
     policy.expiration = 999; // In the past
 
@@ -547,7 +549,7 @@ fn test_integration_full_check_auth_flow() {
     let env = setup();
     env.ledger().set_timestamp(1000);
 
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let allowed = Address::generate(&env);
     let mut policy = make_policy(&env, &token, Some(500));
     policy.reset_window_secs = 120;
@@ -608,8 +610,8 @@ fn setup_account_with_policies(
 #[test]
 fn test_multi_policy_usdc_transfer_passes() {
     let env = setup();
-    let usdc = Address::generate(&env);
-    let eur = Address::generate(&env);
+    let usdc = register_stellar_asset(&env);
+    let eur = register_stellar_asset(&env);
 
     let usdc_policy = SignerPolicy::TokenTransferPolicy(make_policy(&env, &usdc, Some(1000)));
     let eur_policy = SignerPolicy::TokenTransferPolicy(make_policy(&env, &eur, Some(500)));
@@ -626,8 +628,8 @@ fn test_multi_policy_usdc_transfer_passes() {
 #[test]
 fn test_multi_policy_eur_transfer_passes() {
     let env = setup();
-    let usdc = Address::generate(&env);
-    let eur = Address::generate(&env);
+    let usdc = register_stellar_asset(&env);
+    let eur = register_stellar_asset(&env);
 
     let usdc_policy = SignerPolicy::TokenTransferPolicy(make_policy(&env, &usdc, Some(1000)));
     let eur_policy = SignerPolicy::TokenTransferPolicy(make_policy(&env, &eur, Some(500)));
@@ -644,8 +646,8 @@ fn test_multi_policy_eur_transfer_passes() {
 #[test]
 fn test_multi_policy_exceeds_one_limit_other_passes() {
     let env = setup();
-    let usdc = Address::generate(&env);
-    let eur = Address::generate(&env);
+    let usdc = register_stellar_asset(&env);
+    let eur = register_stellar_asset(&env);
 
     let usdc_policy = SignerPolicy::TokenTransferPolicy(make_policy(&env, &usdc, Some(1000)));
     let eur_policy = SignerPolicy::TokenTransferPolicy(make_policy(&env, &eur, Some(500)));
@@ -664,8 +666,8 @@ fn test_multi_policy_exceeds_one_limit_other_passes() {
 #[test]
 fn test_multi_policy_uncovered_token_denied() {
     let env = setup();
-    let usdc = Address::generate(&env);
-    let eur = Address::generate(&env);
+    let usdc = register_stellar_asset(&env);
+    let eur = register_stellar_asset(&env);
     let gbp = Address::generate(&env); // Not covered by any policy
 
     let usdc_policy = SignerPolicy::TokenTransferPolicy(make_policy(&env, &usdc, Some(1000)));
@@ -695,7 +697,7 @@ fn test_standard_none_signer_can_do_non_admin_operations() {
     );
 
     // Standard(None) signer should be able to authorize token transfers
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let to = Address::generate(&env);
     let contexts = vec![&env, make_transfer_context(&env, &token, &to, 100)];
     check_auth(&env, &contract_id, &standard_signer, &contexts).unwrap();
@@ -708,7 +710,7 @@ fn test_standard_none_signer_can_do_non_admin_operations() {
 #[test]
 fn test_no_limit_allows_any_amount() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, None);
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -722,7 +724,7 @@ fn test_no_limit_allows_any_amount() {
 #[test]
 fn test_no_limit_multiple_transfers_always_pass() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, None);
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -738,7 +740,7 @@ fn test_no_limit_multiple_transfers_always_pass() {
 #[test]
 fn test_no_limit_still_enforces_recipient_allowlist() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let allowed = Address::generate(&env);
     let disallowed = Address::generate(&env);
     let mut policy = make_policy(&env, &token, None);
@@ -760,7 +762,7 @@ fn test_no_limit_still_enforces_expiration() {
     let env = setup();
     env.ledger().set_timestamp(1000);
 
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, None);
     policy.expiration = 2000;
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -781,7 +783,7 @@ fn test_no_limit_still_enforces_expiration() {
 #[test]
 fn test_no_limit_still_enforces_token() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let wrong_token = Address::generate(&env);
     let policy = make_policy(&env, &token, None);
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -795,7 +797,7 @@ fn test_no_limit_still_enforces_token() {
 #[test]
 fn test_no_limit_on_add_does_not_initialize_tracker() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, None);
 
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -831,7 +833,7 @@ fn test_standard_some_empty_vec_rejected() {
 #[test]
 fn test_is_authorized_does_not_write_tracker() {
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 
@@ -872,7 +874,7 @@ fn test_updating_allowed_recipients_preserves_spending_tracker() {
     let env = setup();
     env.mock_all_auths();
 
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let allowed_1 = Address::generate(&env);
 
     let mut policy = make_policy(&env, &token, Some(1000));
@@ -939,7 +941,7 @@ fn test_tracker_ttl_refreshed_on_denied_check() {
     use soroban_sdk::testutils::storage::Persistent as _;
 
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000)); // reset_window_secs = 0 (lifetime)
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
     let signer_key = SignerKey::Ed25519(signer.public_key(&env));
@@ -983,7 +985,7 @@ fn test_tracker_ttl_refreshed_on_recorded_spend() {
     use soroban_sdk::testutils::storage::Persistent as _;
 
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
     let signer_key = SignerKey::Ed25519(signer.public_key(&env));
@@ -1009,7 +1011,7 @@ fn test_windowed_tracker_ttl_covers_full_window() {
     use soroban_sdk::testutils::storage::Persistent as _;
 
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let mut policy = make_policy(&env, &token, Some(1000));
     policy.reset_window_secs = 45 * 86_400; // 45-day window, longer than PERSISTENT_EXTEND_TO
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
@@ -1028,7 +1030,7 @@ fn test_windowed_tracker_ttl_covers_full_window() {
 fn test_missing_tracker_starts_spending_from_zero() {
     // Only an explicit removal makes the tracker absent; spending then starts from zero
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000));
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
     let signer_key = SignerKey::Ed25519(signer.public_key(&env));
@@ -1056,7 +1058,7 @@ fn test_expired_tracker_never_reads_as_reset() {
     // An expired entry never reads as absent: the live network auto-restores it
     // with its prior value (protocol >= 23); the SDK test host aborts the access.
     let env = setup();
-    let token = Address::generate(&env);
+    let token = register_stellar_asset(&env);
     let policy = make_policy(&env, &token, Some(1000)); // lifetime limit
     let (contract_id, signer) = setup_account_with_policy(&env, &policy);
 

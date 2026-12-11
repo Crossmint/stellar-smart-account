@@ -26,6 +26,11 @@ pub fn setup() -> Env {
     Env::default()
 }
 
+pub fn register_stellar_asset(e: &Env) -> Address {
+    e.register_stellar_asset_contract_v2(Address::generate(e))
+        .address()
+}
+
 pub fn get_token_auth_context(e: &Env) -> Context {
     let token_address = Address::generate(e);
     Context::Contract(ContractContext {
