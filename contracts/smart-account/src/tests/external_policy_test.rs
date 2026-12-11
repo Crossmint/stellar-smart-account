@@ -14,8 +14,8 @@ use crate::tests::test_utils::{
     get_token_auth_context, register_stellar_asset, setup, Ed25519TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
-    Ed25519Signer, ExternalPolicy, PolicyError, Signer, SignerKey, SignerPolicy, SignerRole,
-    SmartAccountInterface, SmartAccountPolicy, TokenTransferPolicy,
+    AllowedRecipients, Ed25519Signer, ExternalPolicy, PolicyError, Signer, SignerKey, SignerPolicy,
+    SignerRole, SmartAccountInterface, SmartAccountPolicy, SpendingLimit, TokenTransferPolicy,
 };
 
 // ============================================================================
@@ -609,9 +609,9 @@ fn dummy_token_transfer_policy(env: &Env) -> SignerPolicy {
     SignerPolicy::TokenTransferPolicy(TokenTransferPolicy {
         policy_id: BytesN::from_array(env, &[7u8; 32]),
         token,
-        limit: None,
+        limit: SpendingLimit::Unlimited,
         reset_window_secs: 0,
-        allowed_recipients: None,
+        allowed_recipients: AllowedRecipients::Any,
         expiration: 0,
     })
 }

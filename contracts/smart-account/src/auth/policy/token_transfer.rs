@@ -11,7 +11,8 @@ use crate::{
     },
 };
 use smart_account_interfaces::{
-    SignerKey, SmartAccountError, SpendTrackerKey, SpendingTracker, TokenTransferPolicy,
+    AllowedRecipients, SignerKey, SmartAccountError, SpendTrackerKey, SpendingLimit,
+    SpendingTracker, TokenTransferPolicy,
 };
 
 /// Computes the TTL extend_to value for a spending tracker.
@@ -53,7 +54,7 @@ fn extract_transfer_total(
                 }
 
                 // Check recipient allowlist if configured
-                if let Some(recipients) = &policy.allowed_recipients {
+                if let AllowedRecipients::Only(recipients) = &policy.allowed_recipients {
                     if let Ok(recipient) = Address::try_from_val(env, &args.get(1).unwrap()) {
                         if !recipients.iter().any(|a| a == recipient) {
                             return None;
@@ -90,7 +91,9 @@ fn check_spending_limit(
     signer_key: &SignerKey,
     total_amount: i128,
 ) -> Option<(SpendTrackerKey, SpendingTracker)> {
-    let limit = policy.limit?;
+    let SpendingLimit::UpTo(limit) = policy.limit else {
+        return None;
+    };
     let now = env.ledger().timestamp();
 
     let tracker_key = SpendTrackerKey::TokenSpend(policy.policy_id.clone(), signer_key.clone());
@@ -158,11 +161,12 @@ impl AuthorizationCheck for TokenTransferPolicy {
         };
 
         // 3. Enforce cumulative spending limit (read-only check)
-        self.limit.is_none() || check_spending_limit(self, env, signer_key, total_amount).is_some()
+        self.limit == SpendingLimit::Unlimited
+            || check_spending_limit(self, env, signer_key, total_amount).is_some()
     }
 
     fn on_authorized(&self, env: &Env, signer_key: &SignerKey, contexts: &Vec<Context>) {
-        if self.limit.is_none() {
+        if self.limit == SpendingLimit::Unlimited {
             return;
         }
 
@@ -180,7 +184,7 @@ impl AuthorizationCheck for TokenTransferPolicy {
 }
 
 fn validate_policy(policy: &TokenTransferPolicy, env: &Env) -> Result<(), SmartAccountError> {
-    if let Some(limit) = policy.limit {
+    if let SpendingLimit::UpTo(limit) = policy.limit {
         if limit <= 0 {
             return Err(SmartAccountError::InvalidPolicy);
         }
@@ -194,7 +198,7 @@ fn validate_policy(policy: &TokenTransferPolicy, env: &Env) -> Result<(), SmartA
     if policy.token.executable() != Some(Executable::StellarAsset) {
         return Err(SmartAccountError::InvalidPolicy);
     }
-    if let Some(recipients) = &policy.allowed_recipients {
+    if let AllowedRecipients::Only(recipients) = &policy.allowed_recipients {
         if recipients.len() > MAX_ALLOWED_RECIPIENTS {
             return Err(SmartAccountError::InvalidPolicy);
         }
@@ -214,7 +218,7 @@ impl PolicyCallback for TokenTransferPolicy {
         validate_policy(self, env)?;
 
         // Initialize spending tracker if limit is configured
-        if self.limit.is_some() {
+        if matches!(self.limit, SpendingLimit::UpTo(_)) {
             let tracker_key =
                 SpendTrackerKey::TokenSpend(self.policy_id.clone(), signer_key.clone());
             let tracker = SpendingTracker {

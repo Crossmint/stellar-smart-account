@@ -2,7 +2,7 @@ extern crate std;
 
 use soroban_sdk::auth::{Context, ContractContext};
 use soroban_sdk::testutils::{storage::Persistent as _, Address as _, BytesN as _};
-use soroban_sdk::{map, vec, Address, Bytes, BytesN, Env, IntoVal, Vec};
+use soroban_sdk::{map, vec, Address, Bytes, BytesN, Env, IntoVal, Map, Symbol, Val, Vec};
 
 use crate::account::{SmartAccount, SmartAccountClient};
 use crate::auth::proof::SignatureProofs;
@@ -16,9 +16,9 @@ use crate::tests::test_utils::{
     Secp256r1TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
-    Ed25519Signer, MlDsa65Signer, MlDsa87Signer, MultisigMember, MultisigSigner, Secp256r1Signer,
-    Signer, SignerKey, SignerPolicy, SignerRole, SpendTrackerKey, SpendingTracker,
-    TokenTransferPolicy, WebauthnSigner,
+    AllowedRecipients, Ed25519Signer, MlDsa65Signer, MlDsa87Signer, MultisigMember, MultisigSigner,
+    Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole, SpendTrackerKey, SpendingLimit,
+    SpendingTracker, TokenTransferPolicy, WebauthnSigner,
 };
 
 fn register_account(env: &Env) -> Address {
@@ -53,9 +53,9 @@ fn policy(env: &Env, policy_id: &BytesN<32>) -> TokenTransferPolicy {
     TokenTransferPolicy {
         policy_id: policy_id.clone(),
         token: register_stellar_asset(env),
-        limit: Some(1000),
+        limit: SpendingLimit::UpTo(1000),
         reset_window_secs: 0,
-        allowed_recipients: None,
+        allowed_recipients: AllowedRecipients::Any,
         expiration: 0,
     }
 }
@@ -241,7 +241,7 @@ fn test_allowed_recipients_above_bound_or_duplicated_rejected() {
     for (name, recipients, expected) in cases {
         let policy_id = BytesN::random(&env);
         let candidate = TokenTransferPolicy {
-            allowed_recipients: Some(recipients),
+            allowed_recipients: AllowedRecipients::Only(recipients),
             ..policy(&env, &policy_id)
         };
         assert_eq!(
@@ -373,5 +373,121 @@ fn test_multisig_above_member_or_public_key_size_bound_rejected() {
                 "{name}, {count} members"
             );
         }
+    }
+}
+
+fn signer_with_raw_policy(env: &Env, public_key: &BytesN<32>, policy: Map<Symbol, Val>) -> Val {
+    let policy: Val = (Symbol::new(env, "TokenTransferPolicy"), policy).into_val(env);
+    let role: Val = (Symbol::new(env, "Standard"), vec![env, policy], 0u64).into_val(env);
+    (
+        Symbol::new(env, "Ed25519"),
+        Ed25519Signer::new(public_key.clone()),
+        role,
+    )
+        .into_val(env)
+}
+
+#[test]
+fn test_policy_with_missing_or_misspelled_restriction_key_rejected() {
+    let env = setup();
+    env.mock_all_auths();
+    let cases = [
+        ("all keys", "limit", Some("limit"), true),
+        ("limit missing", "limit", None, false),
+        ("limit misspelled", "limit", Some("max_amount"), false),
+        (
+            "allowed_recipients missing",
+            "allowed_recipients",
+            None,
+            false,
+        ),
+        (
+            "allowed_recipients misspelled",
+            "allowed_recipients",
+            Some("recipients"),
+            false,
+        ),
+    ];
+    for (name, key, sent_as, accepted) in cases {
+        let public_key = Ed25519TestSigner::generate(SignerRole::Admin).public_key(&env);
+        let signer_key = SignerKey::Ed25519(public_key.clone());
+        let policy = policy(&env, &BytesN::random(&env));
+        let valid = standard_signer(&env, &public_key, core::slice::from_ref(&policy));
+        let typed: Val = policy.into_val(&env);
+        let mut raw: Map<Symbol, Val> = typed.into_val(&env);
+        let value = raw.get(Symbol::new(&env, key)).unwrap();
+        raw.remove(Symbol::new(&env, key));
+        if let Some(sent_as) = sent_as {
+            raw.set(Symbol::new(&env, sent_as), value);
+        }
+        let candidate = signer_with_raw_policy(&env, &public_key, raw);
+        let invoke = |function: &str| {
+            let client = SmartAccountClient::new(&env, &register_account(&env));
+            if function == "update_signer" {
+                client.add_signer(&valid);
+            }
+            let result = env.try_invoke_contract::<(), Error>(
+                &client.address,
+                &Symbol::new(&env, function),
+                vec![&env, candidate],
+            );
+            (result.is_ok(), client.try_get_signer(&signer_key))
+        };
+
+        assert_eq!(
+            invoke("add_signer"),
+            if accepted {
+                (true, Ok(Ok(valid.clone())))
+            } else {
+                (false, Err(Ok(Error::SignerNotFound)))
+            },
+            "{name}: add_signer"
+        );
+        assert_eq!(
+            invoke("update_signer"),
+            (accepted, Ok(Ok(valid.clone()))),
+            "{name}: update_signer"
+        );
+    }
+}
+
+#[test]
+fn test_each_restriction_variant_stored_as_sent() {
+    let env = setup();
+    env.mock_all_auths();
+    let cases = [
+        (
+            "no limit, any recipient",
+            SpendingLimit::Unlimited,
+            AllowedRecipients::Any,
+        ),
+        (
+            "limit, listed recipients",
+            SpendingLimit::UpTo(1000),
+            AllowedRecipients::Only(addresses(&env, 2)),
+        ),
+        (
+            "no limit, empty list",
+            SpendingLimit::Unlimited,
+            AllowedRecipients::Only(Vec::new(&env)),
+        ),
+    ];
+    for (name, limit, allowed_recipients) in cases {
+        let client = SmartAccountClient::new(&env, &register_account(&env));
+        let public_key = Ed25519TestSigner::generate(SignerRole::Admin).public_key(&env);
+        let policy = TokenTransferPolicy {
+            limit,
+            allowed_recipients,
+            ..policy(&env, &BytesN::random(&env))
+        };
+        let signer = standard_signer(&env, &public_key, &[policy]);
+
+        client.add_signer(&signer);
+
+        assert_eq!(
+            client.get_signer(&SignerKey::Ed25519(public_key)),
+            signer,
+            "{name}"
+        );
     }
 }

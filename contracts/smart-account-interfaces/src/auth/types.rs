@@ -14,16 +14,30 @@ pub struct TokenTransferPolicy {
     /// The SAC token contract address this signer is allowed to call `transfer` on.
     pub token: Address,
     /// Maximum cumulative amount (in token's smallest unit) allowed per window.
-    /// None = no amount restriction; other checks (expiration, token, recipients) still apply.
-    pub limit: Option<i128>,
+    /// Unlimited = no amount restriction; other checks (expiration, token, recipients) still apply.
+    pub limit: SpendingLimit,
     /// Number of seconds after which the spent amount resets. 0 = no reset (lifetime limit).
     /// If the tracker's storage TTL lapses, the archived entry is auto-restored with its
     /// prior value on next access (protocol >= 23), so the total survives archival.
     pub reset_window_secs: u64,
-    /// Allowed recipient addresses. None = any recipient is allowed; Some([]) = no recipient allowed (deny all).
-    pub allowed_recipients: Option<Vec<Address>>,
+    /// Allowed recipient addresses. Any = any recipient is allowed; Only([]) = no recipient allowed (deny all).
+    pub allowed_recipients: AllowedRecipients,
     /// Unix timestamp after which this policy expires. 0 = no expiration.
     pub expiration: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub enum SpendingLimit {
+    Unlimited,
+    UpTo(i128),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub enum AllowedRecipients {
+    Any,
+    Only(Vec<Address>),
 }
 
 /// Tracks cumulative spending for a TokenTransferPolicy instance.

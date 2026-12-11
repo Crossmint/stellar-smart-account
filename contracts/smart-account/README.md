@@ -354,6 +354,7 @@ graph TD
 2. **TokenTransferPolicy**: Restricts a signer to `transfer` calls on a specific SAC token, with cumulative spending limits, configurable reset windows, optional recipient allowlists, and per-policy expiration
    - `token` must be a Stellar Asset Contract.
    - `reset_window_secs` is at most 157,680,000 (5 years).
+   - `limit` is `SpendingLimit::Unlimited` or `SpendingLimit::UpTo(amount)`. `allowed_recipients` is `AllowedRecipients::Any` or `AllowedRecipients::Only(addresses)`, and an empty list denies all recipients. A policy without one of these keys is rejected.
    - `allowed_recipients` has at most 50 entries and no duplicate entries.
    - The policies of one signer have different `policy_id` values (and different `policy_address` values for `ExternalPolicy`).
 
@@ -387,9 +388,9 @@ classDiagram
     class TokenTransferPolicy {
         +policy_id: BytesN~32~
         +token: Address
-        +limit: i128
+        +limit: SpendingLimit
         +reset_window_secs: u64
-        +allowed_recipients: Option~Vec~Address~~
+        +allowed_recipients: AllowedRecipients
         +expiration: u64
     }
 
@@ -600,6 +601,7 @@ Key characteristics of Soroban contract upgrades:
 - **Contract address remains unchanged** - No proxy contracts needed
 - **State preservation** - Contract storage persists across upgrades
 - **Atomic operation** - Upgrade succeeds or fails completely
+- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3(keys)` with the key of each signer that holds a `TokenTransferPolicy`. A signer with a policy that is not in the list cannot authorize, be updated or be revoked after the migration
 - **Event emission** - System events track old and new WASM references
 
 ### Permission Requirements
@@ -716,9 +718,9 @@ SmartAccount::add_signer(&env, expiring_signer)?;
 let spend_policy = TokenTransferPolicy {
     policy_id: unique_policy_id,
     token: usdc_token_address,
-    limit: 1000_0000000,            // 1000 tokens (7-decimal)
+    limit: SpendingLimit::UpTo(1000_0000000), // 1000 tokens (7-decimal)
     reset_window_secs: 86400,       // resets daily
-    allowed_recipients: Some(vec![&env, treasury_address]),
+    allowed_recipients: AllowedRecipients::Only(vec![&env, treasury_address]),
     expiration: 0,                  // no policy-level expiration
 };
 
