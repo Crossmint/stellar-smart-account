@@ -3,6 +3,7 @@ use crate::error::Error;
 const SEED_BYTES: usize = 32;
 const T1_MAX: u16 = 1023;
 const T1_EDGE_BAND: u16 = 16;
+const NEAR_EDGE_LIMIT_DIVISOR: usize = 8;
 
 pub fn validate_public_key(public_key: &[u8]) -> Result<(), Error> {
     let (groups, _) = public_key[SEED_BYTES..].as_chunks::<5>();
@@ -16,7 +17,7 @@ pub fn validate_public_key(public_key: &[u8]) -> Result<(), Error> {
         .filter(|&coefficient| coefficient.min(T1_MAX - coefficient) < T1_EDGE_BAND)
         .count();
     let coefficients = groups.len() * 4;
-    if 2 * near_edge > coefficients {
+    if NEAR_EDGE_LIMIT_DIVISOR * near_edge > coefficients {
         return Err(Error::InvalidPublicKey);
     }
     Ok(())

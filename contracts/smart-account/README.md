@@ -289,7 +289,7 @@ ML-DSA-65 costs less to store and to verify. ML-DSA-87 gives a larger security m
 
 - **Signer key:** SHA-256 of the public key, as `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. Clients compute this value to build proofs and to revoke the signer.
 - **Signed message:** the 32-byte authorization payload, signed with pure ML-DSA and an empty context.
-- **Key generation:** generate keys with the FIPS 204 key generation algorithm. `add_signer` and `update_signer` reject a public key with `InvalidPublicKey` when more than half of its `t1` coefficients are within 16 of 0 or 1023. Keys from FIPS 204 key generation pass this check.
+- **Key generation:** generate keys with the FIPS 204 key generation algorithm. `add_signer` and `update_signer` reject a public key with `InvalidPublicKey` when more than one eighth of its `t1` coefficients are within 16 of 0 or 1023. Keys from FIPS 204 key generation pass this check.
 - **Hybrid accounts:** top-level signers are alternatives. To require a classic signature and an ML-DSA signature together, put both keys in a multisig with a threshold of 2.
 - **Keys per transaction:** each `signer added` event contains the full public key. The network limits contract events to 16,384 bytes per transaction, so one transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys as top-level signers.
 - **External policies:** an external policy receives the `SignerKey`. A policy contract built against interfaces from before v3 cannot decode `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. Rebuild the policy against the v3 interfaces before you attach it to an ML-DSA signer.
