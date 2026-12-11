@@ -190,6 +190,8 @@ let restricted_signer = Signer::Ed25519(
 );
 ```
 
+`revoke_signer` fails if the external policy exhausts the budget or accesses storage outside the transaction footprint in `on_revoke`. To disable that signer, call `update_signer` with the same policy list and a near expiration: no external policy callback runs. If the list has a `TokenTransferPolicy` with a past expiration, set a valid expiration on it in the same call, or the call fails with `InvalidNotAfterTime`. The signer expiration must be greater than the ledger time when the transaction is applied, so use a margin larger than the inclusion delay; if the call fails with `SignerExpired`, send it again with a later expiration. The signer can authorize until the first ledger with a close time greater than the expiration, and `update_signer` with expiration `0` enables it again. The external policy cannot be removed from the signer, because each update that drops it, and a promotion to Admin, runs its `on_revoke`. A replacement signer needs a new key.
+
 ### Benefits of External Delegation
 
 - **Reusability**: Share policy logic across multiple smart accounts
