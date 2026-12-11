@@ -24,7 +24,7 @@ use crate::migration::v1_to_v2::V1ToV2MigrationData;
 use crate::migration::v1_types::V1SignerKey;
 use crate::migration::v2_types::{V2Signer, V2SignerPolicy, V2SignerRole, V2TokenTransferPolicy};
 use crate::migration::{get_contract_version, set_contract_version, MigrationData};
-use crate::stored_signer::StoredSigner;
+use crate::stored_signer::{has_version_tag, StoredSigner};
 use crate::tests::test_utils::{
     get_token_auth_context, register_stellar_asset, Ed25519TestSigner, TestSignerTrait as _,
 };
@@ -1434,6 +1434,13 @@ fn test_migrate_v1_account_lands_on_version_3() {
         );
     });
 
+    let stored: Val = env.as_contract(&contract_id, || {
+        env.storage()
+            .persistent()
+            .get(&SignerKey::Ed25519(pk.clone()))
+            .unwrap()
+    });
+    assert!(has_version_tag(&env, &stored));
     let (version, signer) = env.as_contract(&contract_id, || {
         (
             get_contract_version(&env),
@@ -1615,8 +1622,26 @@ fn test_migrate_v2_to_v3_keeps_each_policy_and_its_spent_amount() {
         ),
         Ok(())
     );
-    client.migrate(&MigrationData::V2ToV3(keys));
+    client.migrate(&MigrationData::V2ToV3(keys.clone()));
 
+    let tagged = |key: &SignerKey| {
+        let stored: Val = env.as_contract(&contract_id, || {
+            env.storage().persistent().get(key).unwrap()
+        });
+        has_version_tag(&env, &stored)
+    };
+    for key in keys.iter() {
+        assert!(tagged(&key));
+    }
+    let added = Ed25519TestSigner::generate(SignerRole::Standard(None, 0));
+    let added_key = SignerKey::Ed25519(added.public_key(&env));
+    client.add_signer(&added.into_signer(&env));
+    assert!(tagged(&added_key));
+    client.update_signer(&Signer::Ed25519(
+        Ed25519Signer::new(added.public_key(&env)),
+        SignerRole::Admin,
+    ));
+    assert!(tagged(&added_key));
     assert_eq!(signers.each_ref().map(tracker), trackers_before);
     assert_eq!(
         trackers_before.map(|tracker| tracker.map(|tracker| tracker.spent)),

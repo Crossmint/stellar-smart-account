@@ -180,7 +180,7 @@ For optimal performance and cost on Soroban, this project uses storage types del
 - Temporary storage: short TTL and cheaper rent; not used here for critical state
 
 Applied to the Smart Account:
-- Signers (SignerKey -> Signer): Persistent
+- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent
 - Admin count (ADMIN_COUNT_KEY): Persistent
 - Plugins registry (PLUGINS_KEY): Instance (invoked on every __check_auth)
 - Migration flag (MIGRATING): Instance

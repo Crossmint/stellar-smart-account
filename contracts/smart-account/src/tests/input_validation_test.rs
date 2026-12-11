@@ -10,6 +10,7 @@ use crate::config::{
     MAX_ALLOWED_RECIPIENTS, MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_RESET_WINDOW_SECS,
 };
 use crate::error::Error;
+use crate::stored_signer::signer_to_stored_val;
 use crate::tests::test_utils::{
     register_stellar_asset, setup, Ed25519TestSigner, MlDsa65TestSigner, MlDsa87TestSigner,
     Secp256r1TestSigner, TestSignerTrait as _,
@@ -174,10 +175,10 @@ fn test_stored_reset_window_above_bound_still_authorizes() {
         let contract_id = register_account(&env);
         let tracker_key = SpendTrackerKey::TokenSpend(policy_id.clone(), signer_key.clone());
         env.as_contract(&contract_id, || {
-            env.storage().persistent().set(
-                &signer_key,
-                &standard_signer(&env, &public_key, core::slice::from_ref(&stored)),
-            );
+            let signer = standard_signer(&env, &public_key, core::slice::from_ref(&stored));
+            env.storage()
+                .persistent()
+                .set(&signer_key, &signer_to_stored_val(&env, &signer));
         });
 
         for spent in [400, 800] {
