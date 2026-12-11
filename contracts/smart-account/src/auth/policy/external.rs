@@ -62,8 +62,8 @@ impl PolicyCallback for ExternalPolicy {
         let client = SmartAccountPolicyClient::new(env, &self.policy_address);
         match client.try_on_revoke(&wallet, signer_key) {
             Ok(Ok(())) => {}
-            // `try_on_revoke` contains contract errors, panics and interface mismatches. It does
-            // not contain resource limit errors such as budget exhaustion: those block the revoke.
+            // `try_on_revoke` contains contract errors, panics and interface mismatches. Budget and
+            // storage footprint limit errors and host internal errors still block the revoke.
             _ => {
                 PolicyCallbackFailedEvent {
                     policy_address: self.policy_address.clone(),
