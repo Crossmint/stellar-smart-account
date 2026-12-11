@@ -31,6 +31,7 @@ The key innovation is moving from Stellar's traditional "signature + threshold" 
 | **Ed25519 Signatures** | • Traditional cryptographic signatures<br>• Backward compatible with existing Stellar tooling |
 | **Secp256r1 Signatures** | • Standard NIST P-256 curve signatures<br>• Can be used with hardware security modules |
 | **WebAuthn Signatures** | • Enables **Passkey/WebAuthn** authentication flows<br>• Provides better user experience through biometric authentication<br>• Supports hardware security keys and platform authenticators<br>• Identified by a key_id (Bytes) and secp256r1 public key |
+| **ML-DSA-65 and ML-DSA-87 Signatures** | • Post-quantum FIPS 204 signatures, verified by protocol 30 host functions<br>• Sign the 32-byte auth payload with pure ML-DSA and an empty context |
 | **Multisig (M-of-N)** | • Threshold-based multi-party signatures<br>• Members can use Ed25519, Secp256r1, WebAuthn, ML-DSA-65, or ML-DSA-87 keys<br>• Configurable threshold for required signatures |
 
 This dual signature support allows the smart account to bridge traditional crypto workflows with modern web authentication standards, making it more accessible to mainstream users while maintaining the security guarantees expected in the Stellar ecosystem.
@@ -53,7 +54,7 @@ The Smart Account implements a strict security model with the following core pri
 1. **Signature Validation Phase**
    - Load each signing key from the smart account's signer registry (reject if a key is not found)
    - Reject the entire transaction if any signer is expired
-   - Verify all provided signatures are cryptographically correct (Ed25519, Secp256r1, WebAuthn, or Multisig)
+   - Verify all provided signatures are cryptographically correct (Ed25519, Secp256r1, WebAuthn, ML-DSA-65, ML-DSA-87, or Multisig)
    - Reject the entire transaction if any signature is invalid
 
 2. **Authorization Check Phase**
@@ -241,7 +242,7 @@ sequenceDiagram
   <tr>
     <td>Spoofing</td>
     <td>
-      <strong>Spoof.1</strong> - (Authorization Flow) An attacker compromises a signer's private key (Ed25519 or Secp256r1) and impersonates them to authorize malicious transactions. <br>
+      <strong>Spoof.1</strong> - (Authorization Flow) An attacker compromises a signer's private key (Ed25519, Secp256r1, WebAuthn, or ML-DSA) and impersonates them to authorize malicious transactions. <br>
       <strong>Spoof.2</strong> - (Contract Upgrade) An attacker creates a malicious smart contract that mimics the legitimate smart account interface and tricks users into interacting with it instead of the real contract. <br>
       <strong>Spoof.3</strong> - (Signature Replay) An attacker captures valid signatures from previous transactions and attempts to replay them in new contexts to bypass authorization checks.
     </td>
