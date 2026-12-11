@@ -22,9 +22,9 @@ pub fn validate_member(member: &MultisigMember) -> Result<(), Error> {
 }
 
 fn validate_public_key(public_key: &[u8]) -> Result<(), Error> {
-    let t1 = &public_key[SEED_BYTES..];
-    let near_edge = t1
-        .chunks_exact(5)
+    let (groups, _) = public_key[SEED_BYTES..].as_chunks::<5>();
+    let near_edge = groups
+        .iter()
         .flat_map(|group| {
             let packed =
                 u64::from_le_bytes([group[0], group[1], group[2], group[3], group[4], 0, 0, 0]);
@@ -32,7 +32,7 @@ fn validate_public_key(public_key: &[u8]) -> Result<(), Error> {
         })
         .filter(|&coefficient| coefficient.min(T1_MAX - coefficient) < T1_EDGE_BAND)
         .count();
-    let coefficients = t1.len() / 5 * 4;
+    let coefficients = groups.len() * 4;
     if 2 * near_edge > coefficients {
         return Err(Error::InvalidPublicKey);
     }

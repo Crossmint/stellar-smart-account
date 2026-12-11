@@ -61,7 +61,7 @@ enum Registration {
 
 fn public_key(t1: &[u16]) -> std::vec::Vec<u8> {
     let mut bytes = std::vec![0x5A; 32];
-    for group in t1.chunks_exact(4) {
+    for group in t1.as_chunks::<4>().0 {
         let packed = group
             .iter()
             .enumerate()
