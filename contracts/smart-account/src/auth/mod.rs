@@ -34,6 +34,8 @@
 /// Trait for cryptographic signature verification. Implementations must provide:
 /// - `verify(&self, env: &Env, payload: &BytesN<32>, proof: &SignerProof) -> Result<(), Error>`
 ///   Verifies a signature proof against a payload hash. Used by Signer and specific signer types.
+/// - `validate_public_key(&self) -> Result<(), Error>` - Rejects a public key that the signer
+///   type does not accept.
 ///
 /// ### PolicyCallback
 /// Trait for validating initialization parameters in signing policies. Implementations must provide:
