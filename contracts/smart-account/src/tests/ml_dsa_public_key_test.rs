@@ -87,10 +87,10 @@ fn cases(n: usize) -> [(&'static str, std::vec::Vec<u16>, bool); 9] {
         ("all 16", fill(16), true),
         ("all 1007", fill(1007), true),
         ("all 1008", fill(1008), false),
-        ("half near an edge", near_edge_then_middle(n / 2), true),
+        ("an eighth near an edge", near_edge_then_middle(n / 8), true),
         (
-            "one more than half near an edge",
-            near_edge_then_middle(n / 2 + 1),
+            "one more than an eighth near an edge",
+            near_edge_then_middle(n / 8 + 1),
             false,
         ),
     ]
@@ -119,17 +119,17 @@ fn register(
         ),
     );
     let client = SmartAccountClient::new(env, &contract_id);
-    let members = vec![env, classic, set.member(env, public_key)];
+    let member = set.member(env, public_key);
     env.mock_all_auths();
 
     let result = match registration {
         Registration::TopLevel => client.try_add_signer(&set.signer(env, public_key)),
         Registration::NewMultisigMember => client.try_add_signer(&Signer::Multisig(
-            MultisigSigner::new(BytesN::random(env), members, 2),
+            MultisigSigner::new(BytesN::random(env), vec![env, member, classic], 2),
             SignerRole::Admin,
         )),
         Registration::UpdatedMultisigMember => client.try_update_signer(&Signer::Multisig(
-            MultisigSigner::new(existing_id, members, 2),
+            MultisigSigner::new(existing_id, vec![env, classic, member], 2),
             SignerRole::Admin,
         )),
     };
@@ -141,7 +141,7 @@ fn register(
 }
 
 #[test]
-fn test_ml_dsa_public_key_rejected_when_most_t1_coefficients_are_near_0_or_1023() {
+fn test_ml_dsa_public_key_rejected_when_over_an_eighth_of_t1_coefficients_are_near_0_or_1023() {
     for set in [ParameterSet::MlDsa65, ParameterSet::MlDsa87] {
         for (name, t1, accepted) in cases(set.coefficients()) {
             let public_key = public_key(&t1);
