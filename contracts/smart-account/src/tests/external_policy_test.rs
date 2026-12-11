@@ -2,9 +2,10 @@ extern crate std;
 
 use soroban_sdk::auth::{Context, ContractContext};
 use soroban_sdk::testutils::{Address as _, BytesN as _, Events, Ledger as _};
+use soroban_sdk::xdr::{ScErrorCode, ScErrorType};
 use soroban_sdk::{
-    contract, contractimpl, contracttype, map, symbol_short, vec, Address, BytesN, Env, IntoVal,
-    Map, Symbol, TryFromVal, Val, Vec,
+    contract, contractimpl, contracttype, map, symbol_short, vec, Address, Bytes, BytesN, Env,
+    IntoVal, Map, Symbol, TryFromVal, Val, Vec,
 };
 
 use crate::account::SmartAccount;
@@ -34,6 +35,7 @@ const MODE_ALLOW: u32 = 0;
 const MODE_REJECT: u32 = 1;
 const MODE_PANIC: u32 = 2;
 const MODE_REQUIRE_KEY: u32 = 3;
+const MODE_EXHAUST_BUDGET: u32 = 4;
 
 const CFG_KEY: Symbol = symbol_short!("cfg");
 const IA_CALLS: Symbol = symbol_short!("ia_calls");
@@ -115,6 +117,9 @@ impl SmartAccountPolicy for MockPolicy {
             MODE_ALLOW => Ok(()),
             MODE_REJECT => Err(PolicyError::Unknown),
             MODE_PANIC => panic!("on_revoke panic"),
+            MODE_EXHAUST_BUDGET => loop {
+                env.crypto().sha256(&Bytes::new(env));
+            },
             _ => Ok(()),
         }
     }
@@ -597,6 +602,76 @@ fn panicking_on_revoke_does_not_block_revocation() {
             SmartAccount::has_signer(&env, standard_key).unwrap()
         })
         .eq(&false));
+}
+
+#[test]
+fn budget_exhausting_on_revoke_blocks_revocation_until_signer_expires() {
+    let env = setup();
+    let mock_id = register_mock(&env);
+    configure_mock(&env, &mock_id, MODE_ALLOW, MODE_ALLOW, MODE_EXHAUST_BUDGET);
+    let mock = MockPolicyClient::new(&env, &mock_id);
+
+    let now = 1_000u64;
+    let expiration = now + 5;
+    env.ledger().with_mut(|l| l.timestamp = now);
+
+    let admin = Ed25519TestSigner::generate(SignerRole::Admin);
+    let policies = Some(vec![&env, permission(&mock_id)]);
+    let standard = Ed25519TestSigner::generate(SignerRole::Standard(policies.clone(), 0));
+    let standard_key: SignerKey = standard.into_signer(&env).into();
+    let expiring = Ed25519TestSigner(
+        standard.0.clone(),
+        SignerRole::Standard(policies, expiration),
+    );
+    let contract_id = env.register(
+        SmartAccount,
+        (
+            vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
+            Vec::<Address>::new(&env),
+        ),
+    );
+    let authorize = || {
+        let payload = BytesN::random(&env);
+        let (key, proof) = standard.sign(&env, &payload);
+        env.try_invoke_contract_check_auth::<Error>(
+            &contract_id,
+            &payload,
+            SignatureProofs(map![&env, (key, proof)]).into_val(&env),
+            &vec![&env, get_token_auth_context(&env)],
+        )
+    };
+
+    env.mock_all_auths_allowing_non_root_auth();
+    env.cost_estimate().budget().reset_default();
+    let revoked = env.try_as_contract::<_, soroban_sdk::Error>(&register_mock(&env), || {
+        env.invoke_contract::<()>(
+            &contract_id,
+            &Symbol::new(&env, "revoke_signer"),
+            vec![&env, standard_key.into_val(&env)],
+        )
+    });
+    assert_eq!(
+        revoked,
+        Err(Ok(soroban_sdk::Error::from_type_and_code(
+            ScErrorType::Budget,
+            ScErrorCode::ExceededLimit
+        )))
+    );
+
+    env.cost_estimate().budget().reset_default();
+    assert_eq!(authorize(), Ok(()));
+
+    env.cost_estimate().budget().reset_default();
+    let updated = env.try_invoke_contract::<(), soroban_sdk::Error>(
+        &contract_id,
+        &Symbol::new(&env, "update_signer"),
+        vec![&env, expiring.into_signer(&env).into_val(&env)],
+    );
+    assert_eq!(updated, Ok(Ok(())));
+    assert_eq!((mock.oa_calls(), mock.or_calls()), (1, 0));
+
+    env.ledger().with_mut(|l| l.timestamp = expiration + 1);
+    assert_eq!(authorize(), Err(Ok(Error::SignerExpired)));
 }
 
 // ============================================================================

@@ -190,6 +190,8 @@ let restricted_signer = Signer::Ed25519(
 );
 ```
 
+`revoke_signer` fails if the external policy exhausts the CPU or memory budget in `on_revoke`. To disable that signer, call `update_signer` with the same policy list and an expiration a few seconds ahead: no policy callback runs, and the signer cannot authorize after that time.
+
 ### Benefits of External Delegation
 
 - **Reusability**: Share policy logic across multiple smart accounts
