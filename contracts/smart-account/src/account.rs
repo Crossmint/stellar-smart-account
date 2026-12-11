@@ -1,7 +1,7 @@
 use crate::auth::core::authorizer::Authorizer;
 use crate::auth::permissions::PolicyCallback;
 use crate::auth::proof::SignatureProofs;
-use crate::auth::signers::ml_dsa;
+use crate::auth::signers::SignatureVerifier;
 use crate::config::{
     ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
     INSTANCE_TTL_THRESHOLD, MAX_MULTISIG_MEMBERS, MAX_MULTISIG_PUBLIC_KEY_BYTES, MAX_PLUGINS,
@@ -156,7 +156,7 @@ impl SmartAccountInterface for SmartAccount {
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
-        ml_dsa::validate_signer(&signer)?;
+        signer.validate_public_key()?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
@@ -192,7 +192,7 @@ impl SmartAccountInterface for SmartAccount {
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
-        ml_dsa::validate_signer(&signer)?;
+        signer.validate_public_key()?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
@@ -424,7 +424,6 @@ impl SmartAccount {
         let mut seen_p256_public_keys: Map<BytesN<65>, bool> = Map::new(env);
         let mut public_key_bytes: u32 = 0;
         for member in multisig.members.iter() {
-            ml_dsa::validate_member(&member)?;
             let (p256_public_key, public_key_len) = match &member {
                 MultisigMember::Ed25519(signer) => (None, signer.public_key.len()),
                 MultisigMember::Secp256r1(signer) => {

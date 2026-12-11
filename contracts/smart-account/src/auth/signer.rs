@@ -34,6 +34,17 @@ impl SignatureVerifier for Signer {
             Signer::MlDsa87(signer, _) => signer.verify(env, payload, proof),
         }
     }
+
+    fn validate_public_key(&self) -> Result<(), Error> {
+        match self {
+            Signer::Ed25519(signer, _) => signer.validate_public_key(),
+            Signer::Secp256r1(signer, _) => signer.validate_public_key(),
+            Signer::Webauthn(signer, _) => signer.validate_public_key(),
+            Signer::Multisig(signer, _) => signer.validate_public_key(),
+            Signer::MlDsa65(signer, _) => signer.validate_public_key(),
+            Signer::MlDsa87(signer, _) => signer.validate_public_key(),
+        }
+    }
 }
 
 impl AuthorizationCheck for Signer {

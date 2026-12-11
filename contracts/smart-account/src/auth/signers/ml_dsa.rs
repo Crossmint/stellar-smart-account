@@ -1,27 +1,10 @@
 use crate::error::Error;
-use smart_account_interfaces::{MultisigMember, Signer};
 
 const SEED_BYTES: usize = 32;
 const T1_MAX: u16 = 1023;
 const T1_EDGE_BAND: u16 = 16;
 
-pub fn validate_signer(signer: &Signer) -> Result<(), Error> {
-    match signer {
-        Signer::MlDsa65(signer, _) => validate_public_key(&signer.public_key.to_array()),
-        Signer::MlDsa87(signer, _) => validate_public_key(&signer.public_key.to_array()),
-        _ => Ok(()),
-    }
-}
-
-pub fn validate_member(member: &MultisigMember) -> Result<(), Error> {
-    match member {
-        MultisigMember::MlDsa65(signer) => validate_public_key(&signer.public_key.to_array()),
-        MultisigMember::MlDsa87(signer) => validate_public_key(&signer.public_key.to_array()),
-        _ => Ok(()),
-    }
-}
-
-fn validate_public_key(public_key: &[u8]) -> Result<(), Error> {
+pub fn validate_public_key(public_key: &[u8]) -> Result<(), Error> {
     let (groups, _) = public_key[SEED_BYTES..].as_chunks::<5>();
     let near_edge = groups
         .iter()
