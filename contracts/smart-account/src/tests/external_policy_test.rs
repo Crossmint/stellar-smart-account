@@ -7,7 +7,7 @@ use soroban_sdk::{
     Map, Symbol, TryFromVal, Val, Vec,
 };
 
-use crate::account::SmartAccount;
+use crate::account::{SmartAccount, SmartAccountClient};
 use crate::auth::proof::SignatureProofs;
 use crate::error::Error;
 use crate::tests::test_utils::{
@@ -528,6 +528,53 @@ fn panicking_on_add_fails_signer_registration() {
 }
 
 #[test]
+fn rejecting_on_add_fails_account_construction() {
+    let env = setup();
+    let mock_id = register_mock(&env);
+    configure_mock(&env, &mock_id, MODE_ALLOW, MODE_REJECT, MODE_ALLOW);
+
+    let admin = Ed25519TestSigner::generate(SignerRole::Admin).into_signer(&env);
+    let standard = Ed25519TestSigner::generate(SignerRole::Standard(
+        Some(vec![&env, permission(&mock_id)]),
+        0,
+    ))
+    .into_signer(&env);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(
+            SmartAccount,
+            (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+        );
+    }));
+
+    assert!(result.is_err());
+}
+
+#[test]
+fn failing_on_revoke_emits_one_callback_failed_event() {
+    let env = setup();
+    let mock_id = register_mock(&env);
+    configure_mock(&env, &mock_id, MODE_ALLOW, MODE_ALLOW, MODE_REJECT);
+
+    let admin = Ed25519TestSigner::generate(SignerRole::Admin).into_signer(&env);
+    let standard = Ed25519TestSigner::generate(SignerRole::Standard(
+        Some(vec![&env, permission(&mock_id)]),
+        0,
+    ))
+    .into_signer(&env);
+    let standard_key: SignerKey = standard.clone().into();
+    let contract_id = env.register(
+        SmartAccount,
+        (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+    );
+
+    env.mock_all_auths();
+    SmartAccountClient::new(&env, &contract_id).revoke_signer(&standard_key);
+
+    assert_eq!(callback_failed_event_count(&env, &mock_id), 1);
+}
+
+#[test]
 fn rejecting_on_revoke_does_not_block_revocation() {
     let env = setup();
     let mock_id = register_mock(&env);
@@ -550,11 +597,8 @@ fn rejecting_on_revoke_does_not_block_revocation() {
         SmartAccount::revoke_signer(&env, standard_key.clone()).unwrap();
     });
 
-    // Signer is gone from storage, even though the external rejected.
     // Non-blocking revoke: signer is gone from storage even though the
-    // external rejected. Event emission is exercised by the auth-path test;
-    // wallet-emitted events from `as_contract` blocks aren't observable in
-    // this test runtime, so we don't assert on them here.
+    // external rejected.
     assert!(env
         .as_contract(&contract_id, || {
             SmartAccount::has_signer(&env, standard_key).unwrap()
@@ -586,7 +630,7 @@ fn panicking_on_revoke_does_not_block_revocation() {
     });
 
     // Same rationale as rejecting_on_revoke: revoke is non-blocking even when
-    // the external panics; event emission is verified in the auth-path test.
+    // the external panics.
     assert!(env
         .as_contract(&contract_id, || {
             SmartAccount::has_signer(&env, standard_key).unwrap()

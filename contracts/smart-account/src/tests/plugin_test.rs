@@ -3,8 +3,12 @@
 extern crate std;
 
 use soroban_sdk::{
-    auth::Context, contract, contractimpl, symbol_short, testutils::BytesN as _, vec, Address,
-    BytesN, Env, IntoVal, Symbol, Vec,
+    auth::Context,
+    contract, contractimpl, symbol_short,
+    testutils::BytesN as _,
+    vec,
+    xdr::{ContractEventBody, ScVal},
+    Address, BytesN, Env, IntoVal, Symbol, Vec,
 };
 
 use crate::{
@@ -207,6 +211,21 @@ fn test_plugin_intentional_rejection_blocks_auth() {
     // blocking authorization. This exercises the Err(Ok(_)) branch in
     // call_plugins_on_auth.
     assert_eq!(result, Err(Ok(Error::PluginOnAuthFailed)));
+
+    let auth_failed_events = env
+        .host()
+        .get_events()
+        .unwrap()
+        .0
+        .iter()
+        .filter(|host_event| {
+            let ContractEventBody::V0(body) = &host_event.event.body;
+            body.topics.iter().any(
+                |topic| matches!(topic, ScVal::Symbol(name) if name.0.as_slice() == b"autherr"),
+            )
+        })
+        .count();
+    assert_eq!(auth_failed_events, 0);
 }
 
 // -----------------------------------------------------------------------------

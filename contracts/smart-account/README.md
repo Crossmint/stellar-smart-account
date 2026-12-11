@@ -130,6 +130,8 @@ pub trait SmartAccountPlugin {
 2. **Authorization Hooks**: The `on_auth()` callback is invoked during every `__check_auth()` call
 3. **Uninstallation**: Plugins can be removed via `uninstall_plugin()`
 
+The returned error code reports a failed policy registration (`PolicyClientInitializationError`) and a plugin rejection (`PluginOnAuthFailed`). The failure events (`PolicyCallbackFailedEvent`, `PluginAuthFailedEvent`) reach the contract events only when the outer call succeeds.
+
 ### Plugin Management
 Note: If a plugin's on_uninstall hook fails during uninstallation, the account emits a PluginUninstallFailedEvent and proceeds with uninstall to avoid lock-in scenarios.
 
