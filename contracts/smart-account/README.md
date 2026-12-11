@@ -274,7 +274,7 @@ pub enum SignerProof {
 ```
 
 A multisig has at most 20 members and at most 10,368 bytes of member public keys and WebAuthn `key_id` values (5 ML-DSA-65 keys or 4 ML-DSA-87 keys). With 4 ML-DSA-87 keys, the `signer added` event fits 2 policies with 50 recipients (15,868 of 16,384 bytes) and does not fit 3.
-`update_signer` checks the whole new signer. A stored signer that is above a limit can be updated only to a value within the limits. `revoke_signer` always works.
+`update_signer` checks the whole new signer. A stored signer that is above a limit can be updated only to a value within the limits. The limits do not apply to `revoke_signer`.
 A multisig cannot use one P-256 public key for two members, across `Secp256r1` and `Webauthn` members.
 
 ### ML-DSA Signers
