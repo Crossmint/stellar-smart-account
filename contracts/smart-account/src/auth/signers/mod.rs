@@ -1,4 +1,5 @@
 mod ed25519;
+pub mod ml_dsa;
 mod ml_dsa65;
 mod ml_dsa87;
 mod multisig;

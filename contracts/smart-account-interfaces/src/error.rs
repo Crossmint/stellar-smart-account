@@ -18,6 +18,7 @@ pub enum SmartAccountError {
     CannotRevokeAdminSigner = 24,
     CannotDowngradeLastAdmin = 25,
     MaxSignersReached = 26,
+    InvalidPublicKey = 27,
 
     MatchingSignatureNotFound = 40,
     SignatureVerificationFailed = 41,

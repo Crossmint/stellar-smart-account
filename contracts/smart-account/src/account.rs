@@ -1,6 +1,7 @@
 use crate::auth::core::authorizer::Authorizer;
 use crate::auth::permissions::PolicyCallback;
 use crate::auth::proof::SignatureProofs;
+use crate::auth::signers::ml_dsa;
 use crate::config::{
     ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
     INSTANCE_TTL_THRESHOLD, MAX_PLUGINS, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
@@ -153,6 +154,7 @@ impl SmartAccountInterface for SmartAccount {
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
+        ml_dsa::validate_signer(&signer)?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
@@ -187,6 +189,7 @@ impl SmartAccountInterface for SmartAccount {
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
+        ml_dsa::validate_signer(&signer)?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
@@ -412,6 +415,7 @@ impl SmartAccount {
         // Check for duplicate members by converting each to a SignerKey
         let mut seen_keys: Map<SignerKey, bool> = Map::new(env);
         for member in multisig.members.iter() {
+            ml_dsa::validate_member(&member)?;
             let key: SignerKey = member.into();
             if seen_keys.contains_key(key.clone()) {
                 return Err(SmartAccountError::MultisigDuplicatedMember);
