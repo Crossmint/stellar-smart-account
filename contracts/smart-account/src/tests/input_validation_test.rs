@@ -7,8 +7,7 @@ use soroban_sdk::{map, vec, Address, Bytes, BytesN, Env, IntoVal, Map, Symbol, V
 use crate::account::{SmartAccount, SmartAccountClient};
 use crate::auth::proof::SignatureProofs;
 use crate::config::{
-    MAX_ALLOWED_RECIPIENTS, MAX_MULTISIG_MEMBERS, MAX_MULTISIG_PUBLIC_KEY_BYTES,
-    MAX_RESET_WINDOW_SECS,
+    MAX_ALLOWED_RECIPIENTS, MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_RESET_WINDOW_SECS,
 };
 use crate::error::Error;
 use crate::tests::test_utils::{
@@ -16,9 +15,9 @@ use crate::tests::test_utils::{
     Secp256r1TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
-    AllowedRecipients, Ed25519Signer, MlDsa65Signer, MlDsa87Signer, MultisigMember, MultisigSigner,
-    Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole, SpendTrackerKey, SpendingLimit,
-    SpendingTracker, TokenTransferPolicy, WebauthnSigner,
+    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigMember,
+    MultisigSigner, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole, SpendTrackerKey,
+    SpendingLimit, SpendingTracker, TokenTransferPolicy, WebauthnSigner,
 };
 
 fn register_account(env: &Env) -> Address {
@@ -108,6 +107,26 @@ fn test_policies_with_the_same_identity_rejected() {
             "{name}"
         );
     }
+
+    let public_key = Ed25519TestSigner::generate(SignerRole::Admin).public_key(&env);
+    let external = SignerPolicy::ExternalPolicy(ExternalPolicy {
+        policy_address: Address::generate(&env),
+    });
+    let signer = |policies| {
+        Signer::Ed25519(
+            Ed25519Signer::new(public_key.clone()),
+            SignerRole::Standard(policies, 0),
+        )
+    };
+    assert_eq!(
+        add_and_update(
+            &env,
+            &signer(None),
+            &signer(Some(vec![&env, external.clone(), external]))
+        ),
+        (Err(Error::InvalidPolicy), Err(Error::InvalidPolicy)),
+        "same external policy address"
+    );
 }
 
 #[test]
@@ -142,48 +161,51 @@ fn test_reset_window_above_bound_rejected() {
 
 #[test]
 fn test_stored_reset_window_above_bound_still_authorizes() {
-    let env = setup();
-    let standard = Ed25519TestSigner::generate(SignerRole::Admin);
-    let public_key = standard.public_key(&env);
-    let signer_key = SignerKey::Ed25519(public_key.clone());
-    let policy_id = BytesN::random(&env);
-    let stored = TokenTransferPolicy {
-        reset_window_secs: 21_474_836_475,
-        ..policy(&env, &policy_id)
-    };
-    let contract_id = register_account(&env);
-    let tracker_key = SpendTrackerKey::TokenSpend(policy_id.clone(), signer_key.clone());
-    env.as_contract(&contract_id, || {
-        env.storage().persistent().set(
-            &signer_key,
-            &standard_signer(&env, &public_key, core::slice::from_ref(&stored)),
-        );
-    });
-
-    for spent in [400, 800] {
-        let payload = BytesN::random(&env);
-        let (key, proof) = standard.sign(&env, &payload);
-        let transfer = Context::Contract(ContractContext {
-            contract: stored.token.clone(),
-            fn_name: "transfer".into_val(&env),
-            args: (Address::generate(&env), Address::generate(&env), 400i128).into_val(&env),
-        });
-        env.try_invoke_contract_check_auth::<Error>(
-            &contract_id,
-            &payload,
-            SignatureProofs(map![&env, (key, proof)]).into_val(&env),
-            &vec![&env, transfer],
-        )
-        .unwrap();
-
+    for reset_window_secs in [21_474_836_475, 5 * (1 << 32)] {
+        let env = setup();
+        let standard = Ed25519TestSigner::generate(SignerRole::Admin);
+        let public_key = standard.public_key(&env);
+        let signer_key = SignerKey::Ed25519(public_key.clone());
+        let policy_id = BytesN::random(&env);
+        let stored = TokenTransferPolicy {
+            reset_window_secs,
+            ..policy(&env, &policy_id)
+        };
+        let contract_id = register_account(&env);
+        let tracker_key = SpendTrackerKey::TokenSpend(policy_id.clone(), signer_key.clone());
         env.as_contract(&contract_id, || {
-            let tracker: SpendingTracker = env.storage().persistent().get(&tracker_key).unwrap();
-            assert_eq!(tracker.spent, spent);
-            assert_eq!(
-                env.storage().persistent().get_ttl(&tracker_key),
-                env.storage().max_ttl()
+            env.storage().persistent().set(
+                &signer_key,
+                &standard_signer(&env, &public_key, core::slice::from_ref(&stored)),
             );
         });
+
+        for spent in [400, 800] {
+            let payload = BytesN::random(&env);
+            let (key, proof) = standard.sign(&env, &payload);
+            let transfer = Context::Contract(ContractContext {
+                contract: stored.token.clone(),
+                fn_name: "transfer".into_val(&env),
+                args: (Address::generate(&env), Address::generate(&env), 400i128).into_val(&env),
+            });
+            env.try_invoke_contract_check_auth::<Error>(
+                &contract_id,
+                &payload,
+                SignatureProofs(map![&env, (key, proof)]).into_val(&env),
+                &vec![&env, transfer],
+            )
+            .unwrap();
+
+            env.as_contract(&contract_id, || {
+                let tracker: SpendingTracker =
+                    env.storage().persistent().get(&tracker_key).unwrap();
+                assert_eq!(tracker.spent, spent);
+                assert_eq!(
+                    env.storage().persistent().get_ttl(&tracker_key),
+                    env.storage().max_ttl()
+                );
+            });
+        }
     }
 }
 
@@ -358,8 +380,8 @@ fn test_multisig_above_member_or_public_key_size_bound_rejected() {
         ("ed25519", ed25519, MAX_MULTISIG_MEMBERS),
         ("secp256r1", secp256r1, MAX_MULTISIG_MEMBERS),
         ("webauthn", webauthn, MAX_MULTISIG_MEMBERS),
-        ("ml-dsa-65", ml_dsa65, MAX_MULTISIG_PUBLIC_KEY_BYTES / 1952),
-        ("ml-dsa-87", ml_dsa87, MAX_MULTISIG_PUBLIC_KEY_BYTES / 2592),
+        ("ml-dsa-65", ml_dsa65, MAX_MULTISIG_KEY_BYTES / 1952),
+        ("ml-dsa-87", ml_dsa87, MAX_MULTISIG_KEY_BYTES / 2592),
     ];
     for (name, member, bound) in cases {
         for (count, expected) in [(bound, Ok(())), (bound + 1, Err(Error::MultisigTooLarge))] {
@@ -487,6 +509,57 @@ fn test_each_restriction_variant_stored_as_sent() {
         assert_eq!(
             client.get_signer(&SignerKey::Ed25519(public_key)),
             signer,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn test_multisig_key_bytes_above_bound_rejected() {
+    let env = setup();
+    let mut ml_dsa87_at_bound = Vec::new(&env);
+    for _ in 0..MAX_MULTISIG_KEY_BYTES / 2592 {
+        ml_dsa87_at_bound.push_back(MultisigMember::MlDsa87(MlDsa87Signer::new(
+            MlDsa87TestSigner::generate(SignerRole::Admin).public_key(&env),
+        )));
+    }
+    let with = |member: MultisigMember| {
+        let mut members = ml_dsa87_at_bound.clone();
+        members.push_back(member);
+        members
+    };
+    let webauthn_with_key_id_len = |len: u32| {
+        let key_id = std::vec![7u8; len as usize];
+        vec![&env, webauthn_member(&env, &key_id, &p256_public_key(&env))]
+    };
+    let cases = [
+        (
+            "ml-dsa-87 at bound and ed25519",
+            with(MultisigMember::Ed25519(Ed25519Signer::new(
+                Ed25519TestSigner::generate(SignerRole::Admin).public_key(&env),
+            ))),
+            Err(Error::MultisigTooLarge),
+        ),
+        (
+            "ml-dsa-87 at bound and secp256r1",
+            with(secp256r1_member(&p256_public_key(&env))),
+            Err(Error::MultisigTooLarge),
+        ),
+        (
+            "webauthn key id at bound",
+            webauthn_with_key_id_len(MAX_MULTISIG_KEY_BYTES - 65),
+            Ok(()),
+        ),
+        (
+            "webauthn key id above bound",
+            webauthn_with_key_id_len(MAX_MULTISIG_KEY_BYTES - 64),
+            Err(Error::MultisigTooLarge),
+        ),
+    ];
+    for (name, members, expected) in cases {
+        assert_eq!(
+            add_and_update_members(&env, members),
+            (expected, expected),
             "{name}"
         );
     }

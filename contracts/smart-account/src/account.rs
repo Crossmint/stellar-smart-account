@@ -4,7 +4,7 @@ use crate::auth::proof::SignatureProofs;
 use crate::auth::signers::SignatureVerifier;
 use crate::config::{
     ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
-    INSTANCE_TTL_THRESHOLD, MAX_MULTISIG_MEMBERS, MAX_MULTISIG_PUBLIC_KEY_BYTES, MAX_PLUGINS,
+    INSTANCE_TTL_THRESHOLD, MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_PLUGINS,
     PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY,
 };
 use crate::error::Error;
@@ -418,21 +418,22 @@ impl SmartAccount {
         // Check for duplicate members by SignerKey and by P-256 public key
         let mut seen_keys: Map<SignerKey, bool> = Map::new(env);
         let mut seen_p256_public_keys: Map<BytesN<65>, bool> = Map::new(env);
-        let mut public_key_bytes: u32 = 0;
+        let mut key_bytes: u32 = 0;
         for member in multisig.members.iter() {
-            let (p256_public_key, public_key_len) = match &member {
+            let (p256_public_key, member_key_bytes) = match &member {
                 MultisigMember::Ed25519(signer) => (None, signer.public_key.len()),
                 MultisigMember::Secp256r1(signer) => {
                     (Some(signer.public_key.clone()), signer.public_key.len())
                 }
-                MultisigMember::Webauthn(signer) => {
-                    (Some(signer.public_key.clone()), signer.public_key.len())
-                }
+                MultisigMember::Webauthn(signer) => (
+                    Some(signer.public_key.clone()),
+                    signer.public_key.len().saturating_add(signer.key_id.len()),
+                ),
                 MultisigMember::MlDsa65(signer) => (None, signer.public_key.len()),
                 MultisigMember::MlDsa87(signer) => (None, signer.public_key.len()),
             };
-            public_key_bytes = public_key_bytes.saturating_add(public_key_len);
-            if public_key_bytes > MAX_MULTISIG_PUBLIC_KEY_BYTES {
+            key_bytes = key_bytes.saturating_add(member_key_bytes);
+            if key_bytes > MAX_MULTISIG_KEY_BYTES {
                 return Err(SmartAccountError::MultisigTooLarge);
             }
             if let Some(public_key) = p256_public_key {
