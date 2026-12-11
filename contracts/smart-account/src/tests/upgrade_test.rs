@@ -18,17 +18,19 @@ use soroban_sdk::{
 
 use crate::account::{SmartAccount, SmartAccountClient};
 use crate::auth::proof::{SignatureProofs, SignerProof};
+use crate::config::MAX_RESET_WINDOW_SECS;
 use crate::error::Error;
 use crate::migration::v1_to_v2::V1ToV2MigrationData;
 use crate::migration::v1_types::V1SignerKey;
+use crate::migration::v2_types::{V2Signer, V2SignerPolicy, V2SignerRole, V2TokenTransferPolicy};
 use crate::migration::{get_contract_version, set_contract_version, MigrationData};
 use crate::tests::test_utils::{
     get_token_auth_context, register_stellar_asset, Ed25519TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
-    AllowedRecipients, Ed25519Signer, Signer, SignerKey, SignerPolicy, SignerRole,
-    SmartAccountInterface as _, SpendTrackerKey, SpendingLimit, SpendingTracker,
-    TokenTransferPolicy,
+    AllowedRecipients, Ed25519Signer, MultisigMember, MultisigSigner, Secp256r1Signer, Signer,
+    SignerKey, SignerPolicy, SignerRole, SmartAccountInterface as _, SpendTrackerKey,
+    SpendingLimit, SpendingTracker, TokenTransferPolicy, WebauthnSigner,
 };
 use upgradeable::SmartAccountUpgradeableMigratable;
 
@@ -1647,7 +1649,8 @@ fn test_migrate_v2_to_v3_rejects_key_without_v2_signer() {
     for (name, second_key, expected) in cases {
         let signer = V2PolicySigner::generate(&env, Some(1000), None);
         let (contract_id, _) = deploy_v2_with_policy_signers(&env, &[&signer]);
-        v2::Client::new(&env, &contract_id).upgrade(&upload_v3_wasm(&env));
+        let v3_hash = upload_v3_wasm(&env);
+        v2::Client::new(&env, &contract_id).upgrade(&v3_hash);
         let client = SmartAccountClient::new(&env, &contract_id);
         let key = signer.key(&env);
         let keys = vec![&env, key.clone(), second_key.unwrap_or(key.clone())];
@@ -1658,36 +1661,49 @@ fn test_migrate_v2_to_v3_rejects_key_without_v2_signer() {
             "{name}"
         );
         assert_eq!(
-            client.try_migrate(&MigrationData::V2ToV3(vec![&env, key])),
+            client.try_migrate(&MigrationData::V2ToV3(vec![&env, key.clone()])),
             Ok(Ok(())),
             "{name}"
         );
+
+        let migrated = client.get_signer(&key);
+        client.upgrade(&v3_hash);
+        assert_eq!(
+            client.try_migrate(&MigrationData::V2ToV3(vec![&env, key.clone()])),
+            Err(Ok(Error::MigrationSignerTypeMismatch.into())),
+            "{name}: migrated signer at version 3"
+        );
+        assert_eq!(client.get_signer(&key), migrated, "{name}");
     }
 }
 
 #[test]
-fn test_migrate_v2_to_v3_leaves_unlisted_policy_signer_unusable() {
+fn test_migrate_v2_to_v3_recovers_signer_missed_by_earlier_migrate() {
     let env = Env::default();
     env.mock_all_auths();
     let listed = V2PolicySigner::generate(&env, None, None);
-    let unlisted = V2PolicySigner::generate(&env, None, None);
-    let (contract_id, _) = deploy_v2_with_policy_signers(&env, &[&listed, &unlisted]);
-    v2::Client::new(&env, &contract_id).upgrade(&upload_v3_wasm(&env));
+    let missed = V2PolicySigner::generate(&env, Some(1000), None);
+    let (contract_id, _) = deploy_v2_with_policy_signers(&env, &[&listed, &missed]);
+    let to = Address::generate(&env);
+    missed
+        .authorize_transfer(&env, &contract_id, &to, 400)
+        .unwrap();
+    let v3_hash = upload_v3_wasm(&env);
+    v2::Client::new(&env, &contract_id).upgrade(&v3_hash);
     let client = SmartAccountClient::new(&env, &contract_id);
 
     client.migrate(&MigrationData::V2ToV3(vec![&env, listed.key(&env)]));
 
-    let to = Address::generate(&env);
     assert_eq!(
         listed.authorize_transfer(&env, &contract_id, &to, 1),
         Ok(())
     );
     assert_eq!(
-        unlisted.authorize_transfer(&env, &contract_id, &to, 1),
+        missed.authorize_transfer(&env, &contract_id, &to, 1),
         Err(Err(InvokeError::Abort))
     );
     let without_policies = Signer::Ed25519(
-        Ed25519Signer::new(unlisted.signer.public_key(&env)),
+        Ed25519Signer::new(missed.signer.public_key(&env)),
         SignerRole::Standard(None, 0),
     );
     assert_eq!(
@@ -1695,7 +1711,142 @@ fn test_migrate_v2_to_v3_leaves_unlisted_policy_signer_unusable() {
         Err(Err(InvokeError::Abort))
     );
     assert_eq!(
-        client.try_revoke_signer(&unlisted.key(&env)),
+        client.try_add_signer(&without_policies),
+        Err(Ok(Error::StorageEntryAlreadyExists))
+    );
+    assert_eq!(
+        client.try_revoke_signer(&missed.key(&env)),
         Err(Err(InvokeError::Abort))
     );
+
+    client.upgrade(&v3_hash);
+    client.migrate(&MigrationData::V2ToV3(vec![&env, missed.key(&env)]));
+
+    assert_eq!(
+        missed.authorize_transfer(&env, &contract_id, &to, 601),
+        Err(Ok(Error::InsufficientPermissions))
+    );
+    assert_eq!(
+        missed.authorize_transfer(&env, &contract_id, &to, 600),
+        Ok(())
+    );
+    assert_eq!(client.try_revoke_signer(&missed.key(&env)), Ok(Ok(())));
+}
+
+#[test]
+fn test_migrate_v2_to_v3_source_converts_each_stored_signer() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = register_account_at_version(&env, 2);
+    let recipients = vec![&env, Address::generate(&env)];
+    let roles = |v2_limit: Option<i128>,
+                 limit: SpendingLimit,
+                 v2_recipients: Option<Vec<Address>>,
+                 allowed_recipients: AllowedRecipients| {
+        let policy_id = BytesN::random(&env);
+        let token = Address::generate(&env);
+        let v2_policy = V2TokenTransferPolicy {
+            policy_id: policy_id.clone(),
+            token: token.clone(),
+            limit: v2_limit,
+            reset_window_secs: MAX_RESET_WINDOW_SECS + 1,
+            allowed_recipients: v2_recipients,
+            expiration: 7,
+        };
+        let policy = TokenTransferPolicy {
+            policy_id,
+            token,
+            limit,
+            reset_window_secs: MAX_RESET_WINDOW_SECS + 1,
+            allowed_recipients,
+            expiration: 7,
+        };
+        (
+            V2SignerRole::Standard(
+                Some(vec![&env, V2SignerPolicy::TokenTransferPolicy(v2_policy)]),
+                9,
+            ),
+            SignerRole::Standard(
+                Some(vec![&env, SignerPolicy::TokenTransferPolicy(policy)]),
+                9,
+            ),
+        )
+    };
+    let ed25519 = || Ed25519Signer::new(BytesN::random(&env));
+    let secp256r1 = Secp256r1Signer::new(BytesN::random(&env));
+    let webauthn = WebauthnSigner::new(Bytes::from_array(&env, &[1; 8]), BytesN::random(&env));
+    let multisig = MultisigSigner::new(
+        BytesN::random(&env),
+        vec![&env, MultisigMember::Ed25519(ed25519())],
+        1,
+    );
+    let (limited, without_policies, admin) = (ed25519(), ed25519(), ed25519());
+    let (v2_limited, v3_limited) = roles(
+        Some(1000),
+        SpendingLimit::UpTo(1000),
+        None,
+        AllowedRecipients::Any,
+    );
+    let (v2_listed, v3_listed) = roles(
+        None,
+        SpendingLimit::Unlimited,
+        Some(recipients.clone()),
+        AllowedRecipients::Only(recipients.clone()),
+    );
+    let (v2_deny_all, v3_deny_all) = roles(
+        None,
+        SpendingLimit::Unlimited,
+        Some(Vec::new(&env)),
+        AllowedRecipients::Only(Vec::new(&env)),
+    );
+    let (v2_both, v3_both) = roles(
+        Some(1),
+        SpendingLimit::UpTo(1),
+        Some(recipients.clone()),
+        AllowedRecipients::Only(recipients),
+    );
+    let cases = [
+        (
+            V2Signer::Ed25519(limited.clone(), v2_limited),
+            Signer::Ed25519(limited, v3_limited),
+        ),
+        (
+            V2Signer::Secp256r1(secp256r1.clone(), v2_listed),
+            Signer::Secp256r1(secp256r1, v3_listed),
+        ),
+        (
+            V2Signer::Webauthn(webauthn.clone(), v2_deny_all),
+            Signer::Webauthn(webauthn, v3_deny_all),
+        ),
+        (
+            V2Signer::Multisig(multisig.clone(), v2_both),
+            Signer::Multisig(multisig, v3_both),
+        ),
+        (
+            V2Signer::Ed25519(without_policies.clone(), V2SignerRole::Standard(None, 9)),
+            Signer::Ed25519(without_policies, SignerRole::Standard(None, 9)),
+        ),
+        (
+            V2Signer::Ed25519(admin.clone(), V2SignerRole::Admin),
+            Signer::Ed25519(admin, SignerRole::Admin),
+        ),
+    ];
+    let mut keys = Vec::new(&env);
+    env.as_contract(&contract_id, || {
+        for (stored, expected) in &cases {
+            let key = SignerKey::from(expected.clone());
+            env.storage().persistent().set(&key, stored);
+            keys.push_back(key);
+        }
+        upgradeable::enable_migration(&env);
+    });
+    let client = SmartAccountClient::new(&env, &contract_id);
+
+    client.migrate(&MigrationData::V2ToV3(keys.clone()));
+
+    for (key, (_, expected)) in keys.iter().zip(cases) {
+        assert_eq!(client.get_signer(&key), expected);
+    }
+    let version = env.as_contract(&contract_id, || get_contract_version(&env));
+    assert_eq!(version, 3);
 }

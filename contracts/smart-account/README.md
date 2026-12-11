@@ -601,7 +601,7 @@ Key characteristics of Soroban contract upgrades:
 - **Contract address remains unchanged** - No proxy contracts needed
 - **State preservation** - Contract storage persists across upgrades
 - **Atomic operation** - Upgrade succeeds or fails completely
-- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3(keys)` with the key of each signer that holds a `TokenTransferPolicy`. A signer with a policy that is not in the list cannot authorize, be updated or be revoked after the migration
+- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3(keys)` with the key of each signer that holds a `TokenTransferPolicy`. A signer with a policy that is not in the list cannot authorize, be updated or be revoked. To recover it, call `upgrade` with the same WASM hash, then `migrate(V2ToV3(keys))` with the missed keys
 - **Event emission** - System events track old and new WASM references
 
 ### Permission Requirements

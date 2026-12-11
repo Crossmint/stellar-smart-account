@@ -52,7 +52,9 @@ pub fn run_migration(env: &Env, data: &MigrationData) {
 
     let result = match (version, data) {
         (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
-        (2, MigrationData::V2ToV3(signers_to_migrate)) => migrate_v2_to_v3(env, signers_to_migrate),
+        (2 | 3, MigrationData::V2ToV3(signers_to_migrate)) => {
+            migrate_v2_to_v3(env, signers_to_migrate)
+        }
         (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
         _ => panic_with_error!(env, Error::MigrationVersionMismatch),
     };
