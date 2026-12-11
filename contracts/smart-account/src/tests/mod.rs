@@ -11,6 +11,7 @@ mod multisig_test;
 mod plugin_test;
 mod secp256r1_signer_test;
 mod signer_management_test;
+mod stored_signer_test;
 mod test_utils;
 mod token_transfer_policy_test;
 mod upgrade_test;
