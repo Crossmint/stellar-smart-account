@@ -167,11 +167,18 @@ External policy contracts must implement the `SmartAccountPolicy` trait:
 
 ```rust
 pub trait SmartAccountPolicy {
-    fn on_add(env: &Env, source: Address);
-    fn on_revoke(env: &Env, source: Address);
-    fn is_authorized(env: &Env, source: Address, contexts: Vec<Context>) -> bool;
+    fn on_add(env: &Env, source: Address, signer_key: SignerKey) -> Result<(), PolicyError>;
+    fn on_revoke(env: &Env, source: Address, signer_key: SignerKey) -> Result<(), PolicyError>;
+    fn is_authorized(
+        env: &Env,
+        source: Address,
+        signer_key: SignerKey,
+        contexts: Vec<Context>,
+    ) -> Result<(), PolicyError>;
 }
 ```
+
+`source` is the smart account address. `signer_key` is the signer that the account evaluates. `PolicyError` has one variant, `Unknown = 99`.
 
 ### External Policy Usage
 
@@ -207,19 +214,27 @@ pub struct MyCustomPolicy;
 
 #[contractimpl]
 impl SmartAccountPolicy for MyCustomPolicy {
-    fn is_authorized(env: &Env, _source: Address, contexts: Vec<Context>) -> bool {
-        // Implement custom authorization logic
-        // Return true to authorize, false to deny
-        true
-    }
-
-    fn on_add(env: &Env, source: Address) {
+    fn on_add(_env: &Env, source: Address, _signer_key: SignerKey) -> Result<(), PolicyError> {
         source.require_auth();
         // Initialization logic when policy is added to a signer
+        Ok(())
     }
 
-    fn on_revoke(_env: &Env, _source: Address) {
+    fn on_revoke(_env: &Env, source: Address, _signer_key: SignerKey) -> Result<(), PolicyError> {
+        source.require_auth();
         // Cleanup logic when policy is removed from a signer
+        Ok(())
+    }
+
+    fn is_authorized(
+        _env: &Env,
+        source: Address,
+        _signer_key: SignerKey,
+        _contexts: Vec<Context>,
+    ) -> Result<(), PolicyError> {
+        source.require_auth();
+        // Return Ok(()) to authorize, Err(PolicyError::Unknown) to deny
+        Ok(())
     }
 }
 ```
@@ -379,7 +394,7 @@ classDiagram
     class TokenTransferPolicy {
         +policy_id: BytesN~32~
         +token: Address
-        +limit: i128
+        +limit: Option~i128~
         +reset_window_secs: u64
         +allowed_recipients: Option~Vec~Address~~
         +expiration: u64
@@ -647,7 +662,11 @@ sequenceDiagram
 2. **Multi-Signature Support**: Multiple admin signatures can be required for upgrade authorization
 3. **State Preservation**: Contract storage remains intact across upgrades
 4. **Audit Trail**: Soroban system events provide upgrade history
-5. **Rollback Capability**: Previous WASM versions can be redeployed if needed
+5. **Rollback Capability**: An Admin can call `upgrade()` with a previous WASM hash, with these limits:
+   - ML-DSA signers cannot authenticate under a WASM that predates them. A multisig with an ML-DSA member can authenticate there only with members stored before its first ML-DSA member.
+   - Under a WASM that knows only `ExternalValidatorPolicy` (v2.0.0), Standard signers with an `ExternalPolicy` entry cannot be revoked or updated. They fail authorization whenever that entry is evaluated.
+   - A rollback to a WASM that has the pending-migration guard but does not accept stored version 3 in `migrate()` is permanent.
+   - A rollback to a WASM without that guard (such as v2.0.0) is recoverable only while the account keeps at least one Admin that can still authenticate under that WASM.
 
 ### Integration with Factory Contract
 
@@ -708,7 +727,7 @@ SmartAccount::add_signer(&env, expiring_signer)?;
 let spend_policy = TokenTransferPolicy {
     policy_id: unique_policy_id,
     token: usdc_token_address,
-    limit: 1000_0000000,            // 1000 tokens (7-decimal)
+    limit: Some(1000_0000000),      // 1000 tokens (7-decimal)
     reset_window_secs: 86400,       // resets daily
     allowed_recipients: Some(vec![&env, treasury_address]),
     expiration: 0,                  // no policy-level expiration

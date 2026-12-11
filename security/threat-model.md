@@ -179,15 +179,16 @@ sequenceDiagram
                 alt Admin operation
                     Signer-->>SmartAccount: Not authorized (standard signers cannot do admin ops)
                 else Non-admin operation
-                    loop For each policy in signer.role.policies
-                        Signer->>Policy: policy.is_authorized(env, context)
+                    loop For each policy in signer.role.policies (stop at first that authorizes)
+                        Signer->>Policy: policy.is_authorized(env, signer_key, contexts)
                     end
+                    Note over Signer,Policy: Each policy grants authorization on its own. A spending limit does not bind a signer that holds another policy which authorizes.
                     
-                    alt All policies passed
+                    alt Any policy authorizes
                         Signer-->>SmartAccount: Authorized
                         SmartAccount->>SmartAccount: context_authorized = true
                         SmartAccount->>SmartAccount: Break inner loop (early exit)
-                    else Any policy failed
+                    else No policy authorizes
                         Signer-->>SmartAccount: Not authorized
                     end
                 end
@@ -275,7 +276,7 @@ sequenceDiagram
   <tr>
     <td>Elevation of Privilege</td>
     <td>
-      <strong>Elevation.1</strong> - (Role Escalation) A restricted signer exploits a vulnerability in the authorization logic to gain standard or admin privileges without proper authorization from existing admin signers. <br>
+      <strong>Elevation.1</strong> - (Role Escalation) A standard signer exploits a vulnerability in the authorization logic to gain standard or admin privileges without proper authorization from existing admin signers. <br>
       <strong>Elevation.2</strong> - (Upgrade Hijacking) A standard signer finds a way to authorize contract upgrades despite not having admin privileges, potentially installing malicious code or backdoors. <br>
       <strong>Elevation.3</strong> - (Signer Self-Elevation) A signer exploits the signer management system to modify their own role or permissions without authorization from admin signers. <br>
       <strong>Elevation.4</strong> - (Emergency Access) An attacker exploits emergency or recovery mechanisms intended for legitimate account recovery to gain unauthorized admin access to the smart account. <br>
@@ -314,7 +315,7 @@ sequenceDiagram
       <strong>T2R1</strong> - Implement strict access controls for all state-modifying operations. <br>1. Protect all functions that modify critical storage (e.g., signer configuration, policies) with admin-level authorization checks. <br>2. Derive storage keys for signers from their public keys to prevent accidental or malicious overwrites. <br>3. Use strictly defined data types for all stored objects to prevent injection attacks via serialization.
       <br><br>
       <strong>Tamper.3</strong><br>
-      <strong>T3R1</strong> - Restrict all contract state modification functions, including those for signer permissions and policies, to admin signers. This prevents a standard or restricted signer from modifying their own roles or policies.
+      <strong>T3R1</strong> - Restrict all contract state modification functions, including those for signer permissions and policies, to admin signers. This prevents a standard signer from modifying their own roles or policies.
       <br><br>
       <strong>Tamper.4</strong><br>
       <strong>T4R1</strong> - Treat contract upgrades as a standard, high-privilege transaction that must be authorized by admin signers. Any tampering with the upgrade parameters (e.g., the Wasm hash) will invalidate the transaction's signature payload, causing the authorization to be rejected.
@@ -356,7 +357,7 @@ sequenceDiagram
       <strong>D2R1</strong> - Rely on Soroban's use of a large, random nonce space (2^64). This makes nonce exhaustion computationally infeasible for an attacker.
       <br><br>
       <strong>DoS.3</strong><br>
-      <strong>D3R1</strong> - Restrict upgrade initiation to admin signers. Since an upgrade does not lock the contract from further state changes, a stalled or failed upgrade can be superseded by a new, valid upgrade transaction from an admin, preventing a lock state.
+      <strong>D3R1</strong> - Restrict upgrade initiation to admin signers. `upgrade()` fails with `MigrationAlreadyPending` while the `MIGRATING` flag is set, so a new upgrade cannot supersede a stalled one. An admin must first complete the stalled upgrade with `migrate()`. Before an admin calls `upgrade()` with a recovery WASM, confirm that the WASM can complete `migrate()`. Otherwise the `MIGRATING` flag cannot be cleared.
     </td>
   </tr>
   <tr>
@@ -366,7 +367,7 @@ sequenceDiagram
       <strong>E1R1</strong> - Implement and enforce a strict, hierarchical role-based access control (RBAC) model. Protect all administrative functions, including role modifications, with an `require_admin` check that ensures only admin signers can authorize them.
       <br><br>
       <strong>Elevation.2</strong><br>
-      <strong>E2R1</strong> - Protect the `upgrade` function with the same `require_admin` check as other sensitive operations. This prevents standard or restricted signers from authorizing code changes.
+      <strong>E2R1</strong> - Protect the `upgrade` function with the same `require_admin` check as other sensitive operations. This prevents standard signers from authorizing code changes.
       <br><br>
       <strong>Elevation.3</strong><br>
       <strong>E3R1</strong> - Restrict all signer management functions (add, update, remove) to admin signers. Ensure the logic prevents a signer from modifying their own permissions unless they are already an admin.

@@ -34,7 +34,7 @@ use upgradeable::{
 /// SmartAccount is a multi-signature account contract that provides enhanced security
 /// through role-based access control, policy-based authorization, and an extensible plugin system.
 ///
-/// The account supports different signers with different signer roles (Admin, Standard, Restricted) with customizable
+/// The account supports different signers with different signer roles (Admin, Standard) with customizable
 /// policies for fine-grained permission management. It also supports external policy delegation and plugin architecture
 #[contract]
 pub struct SmartAccount;
