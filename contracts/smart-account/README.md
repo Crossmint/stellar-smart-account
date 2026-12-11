@@ -2,7 +2,7 @@
 
 To minimize per-call fees while keeping important state durable:
 - Plugins registry (PLUGINS_KEY): Instance storage. It is read on every call inside __check_auth, so bundling it with the contract entry avoids extra reads.
-- Signers (SignerKey -> Signer): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry.
+- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry without the `V3` tag is read as a v3-layout `Signer` and gets the tag on its next write. A later layout change can convert `V3` entries on read, without a key list. Tools that read signer ledger entries directly must unwrap the tag.
 - Admin count (ADMIN_COUNT_KEY): Persistent storage.
 - Migration flag (MIGRATING): Instance storage.
 

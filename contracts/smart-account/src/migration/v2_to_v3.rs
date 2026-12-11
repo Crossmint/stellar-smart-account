@@ -6,6 +6,7 @@ use soroban_sdk::{Env, TryFromVal, Val, Vec};
 
 use super::v2_types::{V2Signer, V2SignerPolicy, V2SignerRole, V2TokenTransferPolicy};
 use crate::config::{PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD};
+use crate::stored_signer::{has_version_tag, signer_to_stored_val};
 
 pub fn migrate_v2_to_v3(
     env: &Env,
@@ -17,12 +18,16 @@ pub fn migrate_v2_to_v3(
             .persistent()
             .get(&key)
             .ok_or(SmartAccountError::MigrationSignerNotFound)?;
+        if has_version_tag(env, &stored) {
+            return Err(SmartAccountError::MigrationSignerTypeMismatch);
+        }
         let signer = V2Signer::try_from_val(env, &stored)
             .map_err(|_| SmartAccountError::MigrationSignerTypeMismatch)?;
 
-        env.storage()
-            .persistent()
-            .set(&key, &convert_signer(env, signer)?);
+        env.storage().persistent().set(
+            &key,
+            &signer_to_stored_val(env, &convert_signer(env, signer)?),
+        );
         env.storage()
             .persistent()
             .extend_ttl(&key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_EXTEND_TO);
