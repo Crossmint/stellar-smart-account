@@ -70,7 +70,7 @@ impl PolicyCallback for SignerPolicy {
 // Logic:
 // If it's an admin signer, it's authorized.
 // If it's a standard signer, it's authorized if the operation is not a administration operation.
-// If it's a restricted signer, it's authorized if all the policies are authorized.
+// If it has policies, it's authorized if any one policy authorizes, so a spending limit does not bind a signer that holds another policy which authorizes.
 impl AuthorizationCheck for SignerRole {
     fn is_authorized(&self, env: &Env, signer_key: &SignerKey, contexts: &Vec<Context>) -> bool {
         let needs_admin_approval = contexts.iter().any(|context| match context {
