@@ -1,6 +1,7 @@
 use crate::auth::core::authorizer::Authorizer;
 use crate::auth::permissions::PolicyCallback;
 use crate::auth::proof::SignatureProofs;
+use crate::auth::signers::SignatureVerifier;
 use crate::config::{
     ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
     INSTANCE_TTL_THRESHOLD, MAX_PLUGINS, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
@@ -153,6 +154,7 @@ impl SmartAccountInterface for SmartAccount {
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
+        signer.validate_public_key()?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
@@ -187,6 +189,7 @@ impl SmartAccountInterface for SmartAccount {
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
+        signer.validate_public_key()?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
