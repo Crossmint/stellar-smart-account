@@ -32,6 +32,7 @@ pub enum SmartAccountError {
     MultisigInvalidThreshold = 47,
     MultisigMemberNotFound = 48,
     MultisigDuplicatedMember = 49,
+    MultisigTooLarge = 51,
 
     InsufficientPermissions = 60,
     InsufficientPermissionsOnCreation = 61,

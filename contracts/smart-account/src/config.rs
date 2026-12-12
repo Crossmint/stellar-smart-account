@@ -11,6 +11,10 @@ pub const INSTANCE_EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
 pub const PERSISTENT_TTL_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
 pub const PERSISTENT_EXTEND_TO: u32 = 30 * DAY_IN_LEDGERS;
 pub const MAX_PLUGINS: u32 = 10;
+pub const MAX_RESET_WINDOW_SECS: u64 = 5 * 365 * 86_400;
+pub const MAX_ALLOWED_RECIPIENTS: u32 = 50;
+pub const MAX_MULTISIG_MEMBERS: u32 = 20;
+pub const MAX_MULTISIG_KEY_BYTES: u32 = 4 * 2_592;
 
 pub const TOPIC_SIGNER: soroban_sdk::Symbol = symbol_short!("signer");
 pub const TOPIC_PLUGIN: soroban_sdk::Symbol = symbol_short!("plugin");

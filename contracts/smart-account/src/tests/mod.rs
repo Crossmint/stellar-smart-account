@@ -3,6 +3,7 @@ mod admin_downgrade_test;
 mod auth_test;
 mod expiring_signer_test;
 mod external_policy_test;
+mod input_validation_test;
 mod ml_dsa65_signer_test;
 mod ml_dsa87_signer_test;
 mod ml_dsa_public_key_test;

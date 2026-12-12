@@ -1,7 +1,7 @@
 extern crate std;
 
 use soroban_sdk::auth::{Context, ContractContext};
-use soroban_sdk::testutils::{Address as _, BytesN as _, Events, Ledger as _};
+use soroban_sdk::testutils::{BytesN as _, Events, Ledger as _};
 use soroban_sdk::{
     contract, contractimpl, contracttype, map, symbol_short, vec, Address, BytesN, Env, IntoVal,
     Map, Symbol, TryFromVal, Val, Vec,
@@ -11,7 +11,7 @@ use crate::account::SmartAccount;
 use crate::auth::proof::SignatureProofs;
 use crate::error::Error;
 use crate::tests::test_utils::{
-    get_token_auth_context, setup, Ed25519TestSigner, TestSignerTrait as _,
+    get_token_auth_context, register_stellar_asset, setup, Ed25519TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
     Ed25519Signer, ExternalPolicy, PolicyError, Signer, SignerKey, SignerPolicy, SignerRole,
@@ -605,7 +605,7 @@ fn panicking_on_revoke_does_not_block_revocation() {
 
 fn dummy_token_transfer_policy(env: &Env) -> SignerPolicy {
     // Token policy that won't match the ContractContext used in tests.
-    let token = Address::generate(env);
+    let token = register_stellar_asset(env);
     SignerPolicy::TokenTransferPolicy(TokenTransferPolicy {
         policy_id: BytesN::from_array(env, &[7u8; 32]),
         token,

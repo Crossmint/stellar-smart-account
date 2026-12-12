@@ -4,8 +4,8 @@ use crate::auth::proof::SignatureProofs;
 use crate::auth::signers::SignatureVerifier;
 use crate::config::{
     ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
-    INSTANCE_TTL_THRESHOLD, MAX_PLUGINS, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
-    PLUGINS_KEY,
+    INSTANCE_TTL_THRESHOLD, MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_PLUGINS,
+    PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY,
 };
 use crate::error::Error;
 use crate::events::{
@@ -18,7 +18,9 @@ use crate::plugin::SmartAccountPluginClient;
 use initializable::{only_not_initialized, Initializable};
 use smart_account_interfaces::SmartAccountError;
 pub use smart_account_interfaces::SmartAccountInterface;
-use smart_account_interfaces::{MultisigSigner, Signer, SignerKey, SignerPolicy, SignerRole};
+use smart_account_interfaces::{
+    MultisigMember, MultisigSigner, Signer, SignerKey, SignerPolicy, SignerRole,
+};
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
     contract, contractimpl,
@@ -162,6 +164,7 @@ impl SmartAccountInterface for SmartAccount {
             if policies.is_empty() {
                 return Err(SmartAccountError::InvalidPolicy);
             }
+            Self::validate_unique_policy_identities(env, policies)?;
         }
 
         let key = signer.clone().into();
@@ -197,6 +200,7 @@ impl SmartAccountInterface for SmartAccount {
             if policies.is_empty() {
                 return Err(SmartAccountError::InvalidPolicy);
             }
+            Self::validate_unique_policy_identities(env, policies)?;
         }
 
         let key = signer.clone().into();
@@ -412,14 +416,56 @@ impl SmartAccount {
         if multisig.threshold > multisig.members.len() {
             return Err(SmartAccountError::MultisigInvalidThreshold);
         }
-        // Check for duplicate members by converting each to a SignerKey
+        if multisig.members.len() > MAX_MULTISIG_MEMBERS {
+            return Err(SmartAccountError::MultisigTooLarge);
+        }
+        // Check for duplicate members by SignerKey and by P-256 public key
         let mut seen_keys: Map<SignerKey, bool> = Map::new(env);
+        let mut seen_p256_public_keys: Map<BytesN<65>, bool> = Map::new(env);
+        let mut key_bytes: u32 = 0;
         for member in multisig.members.iter() {
+            let (p256_public_key, member_key_bytes) = match &member {
+                MultisigMember::Ed25519(signer) => (None, signer.public_key.len()),
+                MultisigMember::Secp256r1(signer) => {
+                    (Some(signer.public_key.clone()), signer.public_key.len())
+                }
+                MultisigMember::Webauthn(signer) => (
+                    Some(signer.public_key.clone()),
+                    signer.public_key.len().saturating_add(signer.key_id.len()),
+                ),
+                MultisigMember::MlDsa65(signer) => (None, signer.public_key.len()),
+                MultisigMember::MlDsa87(signer) => (None, signer.public_key.len()),
+            };
+            key_bytes = key_bytes.saturating_add(member_key_bytes);
+            if key_bytes > MAX_MULTISIG_KEY_BYTES {
+                return Err(SmartAccountError::MultisigTooLarge);
+            }
+            if let Some(public_key) = p256_public_key {
+                if seen_p256_public_keys.contains_key(public_key.clone()) {
+                    return Err(SmartAccountError::MultisigDuplicatedMember);
+                }
+                seen_p256_public_keys.set(public_key, true);
+            }
             let key: SignerKey = member.into();
             if seen_keys.contains_key(key.clone()) {
                 return Err(SmartAccountError::MultisigDuplicatedMember);
             }
             seen_keys.set(key, true);
+        }
+        Ok(())
+    }
+
+    fn validate_unique_policy_identities(
+        env: &Env,
+        policies: &Vec<SignerPolicy>,
+    ) -> Result<(), SmartAccountError> {
+        let mut seen: Map<Val, bool> = Map::new(env);
+        for policy in policies.iter() {
+            let identity = Self::policy_identity(env, &policy);
+            if seen.contains_key(identity) {
+                return Err(SmartAccountError::InvalidPolicy);
+            }
+            seen.set(identity, true);
         }
         Ok(())
     }

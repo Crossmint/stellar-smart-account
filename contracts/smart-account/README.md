@@ -273,6 +273,10 @@ pub enum SignerProof {
 }
 ```
 
+A multisig has at most 20 members and at most 10,368 bytes of member public keys and WebAuthn `key_id` values (5 ML-DSA-65 keys or 4 ML-DSA-87 keys). With 4 ML-DSA-87 keys, the `signer added` event fits 2 policies with 50 recipients (15,868 of 16,384 bytes) and does not fit 3.
+`update_signer` checks the whole new signer. A stored signer that is above a limit can be updated only to a value within the limits. The limits do not apply to `revoke_signer`.
+A multisig cannot use one P-256 public key for two members, across `Secp256r1` and `Webauthn` members.
+
 ### ML-DSA Signers
 
 ML-DSA (FIPS 204) is a post-quantum signature scheme. The contract supports two parameter sets, each with its own signer type:
@@ -288,7 +292,7 @@ ML-DSA-65 costs less to store and to verify. ML-DSA-87 gives a larger security m
 - **Signed message:** the 32-byte authorization payload, signed with pure ML-DSA and an empty context.
 - **Key generation:** generate keys with the FIPS 204 key generation algorithm. `add_signer` and `update_signer` reject a public key with `InvalidPublicKey` when more than one eighth of its `t1` coefficients are within 16 of 0, 511.5 or 1023. Keys from FIPS 204 key generation pass this check.
 - **Hybrid accounts:** top-level signers are alternatives. To require a classic signature and an ML-DSA signature together, put both keys in a multisig with a threshold of 2.
-- **Keys per transaction:** each `signer added` event contains the full public key. The network limits contract events to 16,384 bytes per transaction, so one transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys (as signers or as multisig members).
+- **Keys per transaction:** each `signer added` event contains the full public key. The network limits contract events to 16,384 bytes per transaction, so one transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys as top-level signers.
 - **External policies:** an external policy receives the `SignerKey`. A policy contract built against interfaces from before v3 cannot decode `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. Rebuild the policy against the v3 interfaces before you attach it to an ML-DSA signer.
 
 ### Adding New Signer Types
@@ -349,6 +353,10 @@ graph TD
 
 1. **ExternalPolicy**: Delegates authorization decisions to an external policy contract. The contract receives the wallet `source`, the evaluating `SignerKey`, and the auth `contexts`, and returns `Result<(), PolicyError>` so it can distinguish intentional rejection from technical failure. The wallet calls it via `try_*` so panics and ABI mismatches are contained.
 2. **TokenTransferPolicy**: Restricts a signer to `transfer` calls on a specific SAC token, with cumulative spending limits, configurable reset windows, optional recipient allowlists, and per-policy expiration
+   - `token` must be a Stellar Asset Contract.
+   - `reset_window_secs` is at most 157,680,000 (5 years).
+   - `allowed_recipients` has at most 50 entries and no duplicate entries.
+   - The policies of one signer have different `policy_id` values (and different `policy_address` values for `ExternalPolicy`).
 
 **Note:** Signer time restrictions are handled via the expiration field on `SignerRole::Standard(policies, expiration)` rather than a separate policy. A value of `0` means no expiration.
 
