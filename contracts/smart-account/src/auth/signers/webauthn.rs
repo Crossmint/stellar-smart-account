@@ -76,4 +76,8 @@ impl SignatureVerifier for WebauthnSigner {
             _ => Err(Error::InvalidProofType),
         }
     }
+
+    fn validate_public_key(&self) -> Result<(), Error> {
+        Ok(())
+    }
 }

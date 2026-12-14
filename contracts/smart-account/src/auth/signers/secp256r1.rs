@@ -24,4 +24,8 @@ impl SignatureVerifier for Secp256r1Signer {
             _ => Err(Error::InvalidProofType),
         }
     }
+
+    fn validate_public_key(&self) -> Result<(), Error> {
+        Ok(())
+    }
 }

@@ -20,6 +20,10 @@ impl SignatureVerifier for Ed25519Signer {
             _ => Err(Error::InvalidProofType),
         }
     }
+
+    fn validate_public_key(&self) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 // From<Ed25519Signer> for SignerKey implemented in interfaces crate

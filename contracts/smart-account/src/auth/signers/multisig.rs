@@ -14,6 +14,16 @@ impl SignatureVerifier for MultisigMember {
             MultisigMember::MlDsa87(signer) => signer.verify(env, payload, proof),
         }
     }
+
+    fn validate_public_key(&self) -> Result<(), Error> {
+        match self {
+            MultisigMember::Ed25519(signer) => signer.validate_public_key(),
+            MultisigMember::Secp256r1(signer) => signer.validate_public_key(),
+            MultisigMember::Webauthn(signer) => signer.validate_public_key(),
+            MultisigMember::MlDsa65(signer) => signer.validate_public_key(),
+            MultisigMember::MlDsa87(signer) => signer.validate_public_key(),
+        }
+    }
 }
 
 impl SignatureVerifier for MultisigSigner {
@@ -36,6 +46,12 @@ impl SignatureVerifier for MultisigSigner {
             }
             _ => Err(Error::InvalidProofType),
         }
+    }
+
+    fn validate_public_key(&self) -> Result<(), Error> {
+        self.members
+            .iter()
+            .try_for_each(|member| member.validate_public_key())
     }
 }
 

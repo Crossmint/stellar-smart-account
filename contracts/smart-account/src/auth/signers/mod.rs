@@ -1,4 +1,5 @@
 mod ed25519;
+mod ml_dsa;
 mod ml_dsa65;
 mod ml_dsa87;
 mod multisig;
@@ -12,4 +13,6 @@ use soroban_sdk::{crypto::Hash, Env};
 pub trait SignatureVerifier {
     /// Verify a signature against a payload hash
     fn verify(&self, env: &Env, payload: &Hash<32>, proof: &SignerProof) -> Result<(), Error>;
+
+    fn validate_public_key(&self) -> Result<(), Error>;
 }

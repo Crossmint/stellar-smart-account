@@ -1,5 +1,5 @@
 use crate::auth::proof::SignerProof;
-use crate::auth::signers::SignatureVerifier;
+use crate::auth::signers::{ml_dsa, SignatureVerifier};
 use crate::error::Error;
 use smart_account_interfaces::MlDsa87Signer;
 use soroban_sdk::{crypto::Hash, Bytes, Env};
@@ -18,5 +18,9 @@ impl SignatureVerifier for MlDsa87Signer {
             }
             _ => Err(Error::InvalidProofType),
         }
+    }
+
+    fn validate_public_key(&self) -> Result<(), Error> {
+        ml_dsa::validate_public_key(&self.public_key.to_array())
     }
 }
