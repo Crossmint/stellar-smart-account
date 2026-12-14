@@ -71,26 +71,43 @@ fn public_key(t1: &[u16]) -> std::vec::Vec<u8> {
     bytes
 }
 
-fn cases(n: usize) -> [(&'static str, std::vec::Vec<u16>, bool); 9] {
+fn cases(n: usize) -> std::vec::Vec<(&'static str, std::vec::Vec<u16>, bool)> {
     let fill = |value: u16| std::vec![value; n];
-    let near_edge_then_middle =
-        |near: usize| (0..n).map(|i| if i < near { 0 } else { 512 }).collect();
-    [
+    let alternating = |even: u16, odd: u16| {
+        (0..n)
+            .map(|i| if i % 2 == 0 { even } else { odd })
+            .collect()
+    };
+    let flagged_then_ordinary = |value: u16, flagged: usize| {
+        (0..n)
+            .map(|i| if i < flagged { value } else { 300 })
+            .collect()
+    };
+    std::vec![
         ("all 0", fill(0), false),
         ("all 1023", fill(1023), false),
-        (
-            "alternating 0 and 1023",
-            (0..n).map(|i| if i % 2 == 0 { 0 } else { 1023 }).collect(),
-            false,
-        ),
+        ("alternating 0 and 1023", alternating(0, 1023), false),
         ("all 15", fill(15), false),
         ("all 16", fill(16), true),
         ("all 1007", fill(1007), true),
         ("all 1008", fill(1008), false),
-        ("an eighth near an edge", near_edge_then_middle(n / 8), true),
+        ("all 511", fill(511), false),
+        ("all 512", fill(512), false),
+        ("alternating 511 and 512", alternating(511, 512), false),
+        ("all 495", fill(495), true),
+        ("all 496", fill(496), false),
+        ("all 527", fill(527), false),
+        ("all 528", fill(528), true),
+        ("an eighth at 0", flagged_then_ordinary(0, n / 8), true),
         (
-            "one more than an eighth near an edge",
-            near_edge_then_middle(n / 8 + 1),
+            "one more than an eighth at 0",
+            flagged_then_ordinary(0, n / 8 + 1),
+            false,
+        ),
+        ("an eighth at 512", flagged_then_ordinary(512, n / 8), true),
+        (
+            "one more than an eighth at 512",
+            flagged_then_ordinary(512, n / 8 + 1),
             false,
         ),
     ]
@@ -141,7 +158,8 @@ fn register(
 }
 
 #[test]
-fn test_ml_dsa_public_key_rejected_when_over_an_eighth_of_t1_coefficients_are_near_0_or_1023() {
+fn test_ml_dsa_public_key_rejected_when_over_an_eighth_of_t1_coefficients_are_near_0_511_512_or_1023(
+) {
     for set in [ParameterSet::MlDsa65, ParameterSet::MlDsa87] {
         for (name, t1, accepted) in cases(set.coefficients()) {
             let public_key = public_key(&t1);
