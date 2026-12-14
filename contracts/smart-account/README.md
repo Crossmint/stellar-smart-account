@@ -2,7 +2,7 @@
 
 To minimize per-call fees while keeping important state durable:
 - Plugins registry (PLUGINS_KEY): Instance storage. It is read on every call inside __check_auth, so bundling it with the contract entry avoids extra reads.
-- Signers (SignerKey -> Signer): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry.
+- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry without the `V3` tag was written by an older version. Each read decodes it with the older layout and converts it to a v3 `Signer`. A read does not write: the entry gets the tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept both layouts.
 - Admin count (ADMIN_COUNT_KEY): Persistent storage.
 - Migration flag (MIGRATING): Instance storage.
 
@@ -355,6 +355,7 @@ graph TD
 2. **TokenTransferPolicy**: Restricts a signer to `transfer` calls on a specific SAC token, with cumulative spending limits, configurable reset windows, optional recipient allowlists, and per-policy expiration
    - `token` must be a Stellar Asset Contract.
    - `reset_window_secs` is at most 157,680,000 (5 years).
+   - `limit` is `SpendingLimit::Unlimited` or `SpendingLimit::UpTo(amount)`. `allowed_recipients` is `AllowedRecipients::Any` or `AllowedRecipients::Only(addresses)`, and an empty list denies all recipients. A policy without one of these keys is rejected.
    - `allowed_recipients` has at most 50 entries and no duplicate entries.
    - The policies of one signer have different `policy_id` values (and different `policy_address` values for `ExternalPolicy`).
 
@@ -388,9 +389,9 @@ classDiagram
     class TokenTransferPolicy {
         +policy_id: BytesN~32~
         +token: Address
-        +limit: i128
+        +limit: SpendingLimit
         +reset_window_secs: u64
-        +allowed_recipients: Option~Vec~Address~~
+        +allowed_recipients: AllowedRecipients
         +expiration: u64
     }
 
@@ -601,6 +602,7 @@ Key characteristics of Soroban contract upgrades:
 - **Contract address remains unchanged** - No proxy contracts needed
 - **State preservation** - Contract storage persists across upgrades
 - **Atomic operation** - Upgrade succeeds or fails completely
+- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3`. It sets the version to 3 and changes no signer data, and it is rejected on a version 3 account. Signers that v2 stored are converted on each read: a `TokenTransferPolicy` without a limit becomes `SpendingLimit::Unlimited`, one without an allowlist becomes `AllowedRecipients::Any`, and spent amounts are kept. A v2.0.0 `ExternalValidatorPolicy` is read as `SignerPolicy::ExternalPolicy` with the same address. Such a signer can be revoked and updated. Authorization through a policy contract that has the pre-v3 interface fails closed, until `update_signer` replaces the policy
 - **Event emission** - System events track old and new WASM references
 
 ### Permission Requirements
@@ -717,9 +719,9 @@ SmartAccount::add_signer(&env, expiring_signer)?;
 let spend_policy = TokenTransferPolicy {
     policy_id: unique_policy_id,
     token: usdc_token_address,
-    limit: 1000_0000000,            // 1000 tokens (7-decimal)
+    limit: SpendingLimit::UpTo(1000_0000000), // 1000 tokens (7-decimal)
     reset_window_secs: 86400,       // resets daily
-    allowed_recipients: Some(vec![&env, treasury_address]),
+    allowed_recipients: AllowedRecipients::Only(vec![&env, treasury_address]),
     expiration: 0,                  // no policy-level expiration
 };
 

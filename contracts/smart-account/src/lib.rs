@@ -8,6 +8,7 @@ pub mod error;
 pub mod events;
 pub mod migration;
 pub mod plugin;
+pub mod stored_signer;
 pub mod utils;
 
 // Re-export key types for external use and bindings generation
