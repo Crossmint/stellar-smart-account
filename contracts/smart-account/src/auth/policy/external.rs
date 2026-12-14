@@ -11,14 +11,14 @@ use smart_account_interfaces::{
 /// Authorization check for `ExternalPolicy`. The wallet forwards the
 /// evaluating `signer_key` so the external contract can differentiate
 /// between signers sharing the same permission contract, and uses
-/// `try_is_authorized` to contain panics and ABI mismatches — a malicious
-/// or buggy permission contract cannot DoS `__check_auth`.
+/// `try_is_authorized` to contain panics and ABI mismatches. Resource-limit errors such as budget
+/// exhaustion and out-of-footprint storage access are not contained and abort `__check_auth`.
 ///
 /// `try_*` returns `Result<Result<(), ConversionError>, Result<PolicyError, InvokeError>>`:
 ///   - `Ok(Ok(()))`         contract returned `Ok(())`         → authorized
-///   - `Err(Ok(_))`         contract returned `Err(PolicyError)` or `panic_with_error!` → rejected
+///   - `Err(Ok(_))`         contract failed with `PolicyError::Unknown` (99) → rejected
 ///   - `Ok(Err(_))`         ABI conversion error                → fault, log
-///   - `Err(Err(_))`        host-level invoke error (panic, TTL) → fault, log
+///   - `Err(Err(_))`        any other contract error, panic, or host error → fault, log
 impl AuthorizationCheck for ExternalPolicy {
     fn is_authorized(&self, env: &Env, signer_key: &SignerKey, contexts: &Vec<Context>) -> bool {
         let wallet = env.current_contract_address();
