@@ -101,14 +101,7 @@ impl Authorizer {
                     .publish(env);
                 }
                 // Plugin intentionally rejected (contracterror / panic_with_error!)
-                Err(Ok(_)) => {
-                    PluginAuthFailedEvent {
-                        plugin: plugin.clone(),
-                        error: String::from_str(env, "Plugin rejected authorization"),
-                    }
-                    .publish(env);
-                    return Err(Error::PluginOnAuthFailed);
-                }
+                Err(Ok(_)) => return Err(Error::PluginOnAuthFailed),
                 // Plugin had a technical failure (panic!, host trap, TTL expiry)
                 // Non-blocking: log and continue to next plugin
                 Err(Err(_)) => {

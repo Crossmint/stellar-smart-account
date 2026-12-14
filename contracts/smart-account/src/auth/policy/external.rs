@@ -43,13 +43,7 @@ impl PolicyCallback for ExternalPolicy {
         let client = SmartAccountPolicyClient::new(env, &self.policy_address);
         match client.try_on_add(&wallet, signer_key) {
             Ok(Ok(())) => Ok(()),
-            _ => {
-                PolicyCallbackFailedEvent {
-                    policy_address: self.policy_address.clone(),
-                }
-                .publish(env);
-                Err(SmartAccountError::PolicyClientInitializationError)
-            }
+            _ => Err(SmartAccountError::PolicyClientInitializationError),
         }
     }
 
