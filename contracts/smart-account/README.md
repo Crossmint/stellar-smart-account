@@ -2,7 +2,7 @@
 
 To minimize per-call fees while keeping important state durable:
 - Plugins registry (PLUGINS_KEY): Instance storage. It is read on every call inside __check_auth, so bundling it with the contract entry avoids extra reads.
-- Signers (SignerKey -> Signer): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry.
+- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry without the `V3` tag was written by an older version. Each read decodes it with the older layout and converts it to a v3 `Signer`. A read does not write: the entry gets the tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept both layouts.
 - Admin count (ADMIN_COUNT_KEY): Persistent storage.
 - Migration flag (MIGRATING): Instance storage.
 
@@ -292,6 +292,10 @@ pub enum SignerProof {
 }
 ```
 
+A multisig has at most 20 members and at most 10,368 bytes of member public keys and WebAuthn `key_id` values (5 ML-DSA-65 keys or 4 ML-DSA-87 keys). With 4 ML-DSA-87 keys, the `signer added` event fits 2 policies with 50 recipients (15,868 of 16,384 bytes) and does not fit 3.
+`update_signer` checks the whole new signer. A stored signer that is above a limit can be updated only to a value within the limits. The limits do not apply to `revoke_signer`.
+A multisig cannot use one P-256 public key for two members, across `Secp256r1` and `Webauthn` members.
+
 ### ML-DSA Signers
 
 ML-DSA (FIPS 204) is a post-quantum signature scheme. The contract supports two parameter sets, each with its own signer type:
@@ -307,7 +311,7 @@ ML-DSA-65 costs less to store and to verify. ML-DSA-87 gives a larger security m
 - **Signed message:** the 32-byte authorization payload, signed with pure ML-DSA and an empty context.
 - **Key generation:** generate keys with the FIPS 204 key generation algorithm. `add_signer` and `update_signer` reject a public key with `InvalidPublicKey` when more than one eighth of its `t1` coefficients are within 16 of 0, 511.5 or 1023. Keys from FIPS 204 key generation pass this check.
 - **Hybrid accounts:** top-level signers are alternatives. To require a classic signature and an ML-DSA signature together, put both keys in a multisig with a threshold of 2.
-- **Keys per transaction:** each `signer added` event contains the full public key. The network limits contract events to 16,384 bytes per transaction, so one transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys (as signers or as multisig members).
+- **Keys per transaction:** each `signer added` event contains the full public key. The network limits contract events to 16,384 bytes per transaction, so one transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys as top-level signers.
 - **External policies:** an external policy receives the `SignerKey`. A policy contract built against interfaces from before v3 cannot decode `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. Rebuild the policy against the v3 interfaces before you attach it to an ML-DSA signer.
 
 ### Adding New Signer Types
@@ -368,6 +372,11 @@ graph TD
 
 1. **ExternalPolicy**: Delegates authorization decisions to an external policy contract. The contract receives the wallet `source`, the evaluating `SignerKey`, and the auth `contexts`, and returns `Result<(), PolicyError>` so it can distinguish intentional rejection from technical failure. The wallet calls it via `try_*` so panics and ABI mismatches are contained.
 2. **TokenTransferPolicy**: Restricts a signer to `transfer` calls on a specific SAC token, with cumulative spending limits, configurable reset windows, optional recipient allowlists, and per-policy expiration
+   - `token` must be a Stellar Asset Contract.
+   - `reset_window_secs` is at most 157,680,000 (5 years).
+   - `limit` is `SpendingLimit::Unlimited` or `SpendingLimit::UpTo(amount)`. `allowed_recipients` is `AllowedRecipients::Any` or `AllowedRecipients::Only(addresses)`, and an empty list denies all recipients. A policy without one of these keys is rejected.
+   - `allowed_recipients` has at most 50 entries and no duplicate entries.
+   - The policies of one signer have different `policy_id` values (and different `policy_address` values for `ExternalPolicy`).
 
 **Note:** Signer time restrictions are handled via the expiration field on `SignerRole::Standard(policies, expiration)` rather than a separate policy. A value of `0` means no expiration.
 
@@ -399,9 +408,9 @@ classDiagram
     class TokenTransferPolicy {
         +policy_id: BytesN~32~
         +token: Address
-        +limit: Option~i128~
+        +limit: SpendingLimit
         +reset_window_secs: u64
-        +allowed_recipients: Option~Vec~Address~~
+        +allowed_recipients: AllowedRecipients
         +expiration: u64
     }
 
@@ -606,6 +615,7 @@ Key characteristics of Soroban contract upgrades:
 - **Contract address remains unchanged** - No proxy contracts needed
 - **State preservation** - Contract storage persists across upgrades
 - **Atomic operation** - Upgrade succeeds or fails completely
+- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3`. It sets the version to 3 and changes no signer data, and it is rejected on a version 3 account. Signers that v2 stored are converted on each read: a `TokenTransferPolicy` without a limit becomes `SpendingLimit::Unlimited`, one without an allowlist becomes `AllowedRecipients::Any`, and spent amounts are kept. A v2.0.0 `ExternalValidatorPolicy` is read as `SignerPolicy::ExternalPolicy` with the same address. Such a signer can be revoked and updated. Authorization through a policy contract that has the pre-v3 interface fails closed, until `update_signer` replaces the policy
 - **Event emission** - System events track old and new WASM references
 
 ### Permission Requirements
@@ -736,9 +746,9 @@ SmartAccount::add_signer(&env, expiring_signer)?;
 let spend_policy = TokenTransferPolicy {
     policy_id: unique_policy_id,
     token: usdc_token_address,
-    limit: Some(1000_0000000),      // 1000 tokens (7-decimal)
+    limit: SpendingLimit::UpTo(1000_0000000), // 1000 tokens (7-decimal)
     reset_window_secs: 86400,       // resets daily
-    allowed_recipients: Some(vec![&env, treasury_address]),
+    allowed_recipients: AllowedRecipients::Only(vec![&env, treasury_address]),
     expiration: 0,                  // no policy-level expiration
 };
 
