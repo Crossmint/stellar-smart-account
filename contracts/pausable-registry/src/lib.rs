@@ -170,3 +170,5 @@ impl PausableRegistryInterface for PausableRegistry {
         Ok(())
     }
 }
+
+mod test;
