@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+use smart_account_interfaces::PauseSetup;
 pub use smart_account_interfaces::SmartAccountInterface;
 use soroban_sdk::{map, testutils::BytesN as _, vec, Address, BytesN, Vec};
 
@@ -28,6 +29,7 @@ fn test_revoke_admin_signer_prevented() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -60,6 +62,7 @@ fn test_revoke_standard_signer_allowed() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -88,6 +91,7 @@ fn test_add_multiple_admin_signers_success() {
         (
             vec![&env, admin1.into_signer(&env)],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -127,6 +131,7 @@ fn test_admin_count_underflow_protection() {
         (
             vec![&env, admin1.into_signer(&env), admin2.into_signer(&env)],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -172,6 +177,7 @@ fn test_has_signer_returns_true_when_signer_exists() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -204,6 +210,7 @@ fn test_has_signer_returns_false_when_signer_does_not_exist() {
         (
             vec![&env, admin_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -233,6 +240,7 @@ fn test_get_signer_returns_signer_when_exists() {
                 standard_signer.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -267,6 +275,7 @@ fn test_get_signer_returns_error_when_signer_does_not_exist() {
         (
             vec![&env, admin_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 

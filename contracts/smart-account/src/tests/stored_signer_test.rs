@@ -1,3 +1,4 @@
+use smart_account_interfaces::PauseSetup;
 use soroban_sdk::auth::{Context, ContractContext};
 use soroban_sdk::testutils::{Address as _, BytesN as _};
 use soroban_sdk::{map, vec, Address, BytesN, Env, FromVal, IntoVal, Val, Vec};
@@ -21,7 +22,11 @@ fn register_account(env: &Env) -> Address {
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     env.register(
         SmartAccount,
-        (vec![env, admin.into_signer(env)], Vec::<Address>::new(env)),
+        (
+            vec![env, admin.into_signer(env)],
+            Vec::<Address>::new(env),
+            PauseSetup::NotPausable,
+        ),
     )
 }
 

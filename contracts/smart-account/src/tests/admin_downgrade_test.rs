@@ -1,3 +1,4 @@
+use smart_account_interfaces::PauseSetup;
 use soroban_sdk::{vec, Address, Vec};
 
 use crate::{
@@ -17,6 +18,7 @@ fn test_cannot_downgrade_last_admin() {
         (
             vec![&env, admin_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
@@ -42,6 +44,7 @@ fn test_can_downgrade_admin_if_another_admin_exists() {
         (
             vec![&env, admin1.into_signer(&env), admin2.into_signer(&env)],
             Vec::<Address>::new(&env),
+            PauseSetup::NotPausable,
         ),
     );
 
