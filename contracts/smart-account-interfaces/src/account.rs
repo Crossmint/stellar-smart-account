@@ -3,14 +3,21 @@ use soroban_sdk::{Address, Env, Vec};
 
 use crate::auth::types::{Signer, SignerKey};
 use crate::error::SmartAccountError;
+use crate::pausable_registry::PauseConfig;
 
 /// Public API of the Smart Account contract.
 ///
 /// Provides initialization, signer management, and plugin lifecycle operations.
 #[contractclient(name = "SmartAccountClient")]
 pub trait SmartAccountInterface {
-    /// Initializes the contract with the given signers and plugins.
-    fn __constructor(env: Env, signers: Vec<Signer>, plugins: Vec<Address>);
+    /// Initializes the contract with the given signers and plugins, and the pause
+    /// registry the wallet asks on every operation (`None` skips the check).
+    fn __constructor(
+        env: Env,
+        signers: Vec<Signer>,
+        plugins: Vec<Address>,
+        pause_config: Option<PauseConfig>,
+    );
     /// Adds a new signer to the account.
     fn add_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError>;
     /// Updates an existing signer configuration.
@@ -27,4 +34,6 @@ pub trait SmartAccountInterface {
     fn uninstall_plugin(env: &Env, plugin: Address) -> Result<(), SmartAccountError>;
     /// Checks if a plugin is installed.
     fn is_plugin_installed(env: &Env, plugin: Address) -> bool;
+    /// Gets the pause registry and project key, written once at creation or migration.
+    fn get_pause_config(env: &Env) -> Option<PauseConfig>;
 }

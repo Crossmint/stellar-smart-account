@@ -14,13 +14,14 @@ use crate::events::{
 };
 use crate::handle_nested_result_failure;
 use crate::migration::{run_migration, MigrationData};
+use crate::pause::{load_pause_config, store_pause_config};
 use crate::plugin::SmartAccountPluginClient;
 use crate::stored_signer::{load_signer, signer_to_stored_val};
 use initializable::{only_not_initialized, Initializable};
 use smart_account_interfaces::SmartAccountError;
 pub use smart_account_interfaces::SmartAccountInterface;
 use smart_account_interfaces::{
-    MultisigMember, MultisigSigner, Signer, SignerKey, SignerPolicy, SignerRole,
+    MultisigMember, MultisigSigner, PauseConfig, Signer, SignerKey, SignerPolicy, SignerRole,
 };
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
@@ -112,7 +113,12 @@ impl SmartAccount {
 /// for all administrative operations on the smart account.
 #[contractimpl]
 impl SmartAccountInterface for SmartAccount {
-    fn __constructor(env: Env, signers: Vec<Signer>, plugins: Vec<Address>) {
+    fn __constructor(
+        env: Env,
+        signers: Vec<Signer>,
+        plugins: Vec<Address>,
+        pause_config: Option<PauseConfig>,
+    ) {
         only_not_initialized!(&env);
         Self::extend_instance_ttl(&env);
 
@@ -140,6 +146,10 @@ impl SmartAccountInterface for SmartAccount {
         for plugin in plugins {
             SmartAccount::install_plugin(&env, plugin)
                 .unwrap_or_else(|e| panic_with_error!(env, e));
+        }
+
+        if let Some(config) = pause_config {
+            store_pause_config(&env, &config).unwrap_or_else(|e| panic_with_error!(env, e));
         }
 
         // Set the contract version so future migrations know the starting point
@@ -311,6 +321,10 @@ impl SmartAccountInterface for SmartAccount {
             .get::<Symbol, Map<Address, ()>>(env, &PLUGINS_KEY)
             .unwrap()
             .contains_key(plugin)
+    }
+
+    fn get_pause_config(env: &Env) -> Option<PauseConfig> {
+        load_pause_config(env)
     }
 }
 
@@ -632,6 +646,7 @@ impl CustomAccountInterface for SmartAccount {
     ) -> Result<(), Error> {
         Self::extend_instance_ttl(&env);
         Authorizer::check(&env, signature_payload, &auth_payloads, &auth_contexts)?;
+        Authorizer::require_pause_cosigner(&env)?;
         Authorizer::call_plugins_on_auth(&env, &auth_contexts)?;
         Ok(())
     }
