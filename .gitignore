@@ -9,3 +9,7 @@ tarpaulin-report.*
 
 **/node_modules
 **/dist
+
+# Pauser key seed and deploy output of the testnet runs
+deploy/kill-switch-poc/pauser-key.env
+deploy/kill-switch-poc/testnet.env
