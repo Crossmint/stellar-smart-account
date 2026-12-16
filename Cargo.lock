@@ -2490,6 +2490,7 @@ dependencies = [
  "ml-dsa",
  "p256",
  "passkey",
+ "pausable-registry",
  "serde",
  "serde-json-core",
  "serde_json",
