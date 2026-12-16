@@ -19,13 +19,17 @@ pub struct PauseConfig {
 pub trait PausableRegistryInterface {
     fn __constructor(env: Env, pauser_account: Address);
 
-    fn set_global_pause(env: &Env, paused: bool);
+    fn pause_global(env: &Env);
+    fn unpause_global(env: &Env);
     /// `project_key_hash` is the value the project's wallets store; the registry
     /// never sees the project id.
-    fn set_project_pause(env: &Env, project_key_hash: BytesN<32>, paused: bool);
+    fn pause_project(env: &Env, project_key_hash: BytesN<32>);
+    fn unpause_project(env: &Env, project_key_hash: BytesN<32>);
     /// Covers every wallet that runs `wasm_hash`, whatever its `unpause_nonce`.
-    fn set_version_pause(env: &Env, wasm_hash: BytesN<32>, paused: bool);
-    fn set_wallet_pause(env: &Env, wallet: Address, paused: bool);
+    fn pause_version(env: &Env, wasm_hash: BytesN<32>);
+    fn unpause_version(env: &Env, wasm_hash: BytesN<32>);
+    fn pause_wallet(env: &Env, wallet: Address);
+    fn unpause_wallet(env: &Env, wallet: Address);
 
     /// The pauser account changes only when `new_pauser_account` accepts, which it
     /// can do until `live_until_ledger`.

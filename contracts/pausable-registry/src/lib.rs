@@ -84,15 +84,15 @@ impl PausableRegistry {
     }
 
     /// A pause takes the next pause nonce, so it covers the wallets that were
-    /// unpaused before it. An unpause removes the entry.
-    fn set_pause_with_nonce(env: &Env, key: &PauseKey, paused: bool) {
-        if paused {
-            let nonce = Self::nonce_of_pause(env, &PauseKey::PauseNonce) + 1;
-            Self::write(env, &PauseKey::PauseNonce, &nonce);
-            Self::write(env, key, &nonce);
-        } else {
-            env.storage().persistent().remove(key);
-        }
+    /// unpaused before it.
+    fn pause_with_next_nonce(env: &Env, key: &PauseKey) {
+        let nonce = Self::nonce_of_pause(env, &PauseKey::PauseNonce) + 1;
+        Self::write(env, &PauseKey::PauseNonce, &nonce);
+        Self::write(env, key, &nonce);
+    }
+
+    fn remove(env: &Env, key: &PauseKey) {
+        env.storage().persistent().remove(key);
     }
 }
 
@@ -103,42 +103,83 @@ impl PausableRegistryInterface for PausableRegistry {
     }
 
     #[only_owner]
-    fn set_global_pause(env: &Env, paused: bool) {
+    fn pause_global(env: &Env) {
         Self::extend_instance_ttl(env);
-        Self::set_pause_with_nonce(env, &PauseKey::Global, paused);
-        GlobalPauseSetEvent { paused }.publish(env);
+        Self::pause_with_next_nonce(env, &PauseKey::Global);
+        GlobalPauseSetEvent { paused: true }.publish(env);
     }
 
     #[only_owner]
-    fn set_project_pause(env: &Env, project_key_hash: BytesN<32>, paused: bool) {
+    fn unpause_global(env: &Env) {
         Self::extend_instance_ttl(env);
-        let key = PauseKey::Project(project_key_hash.clone());
-        Self::set_pause_with_nonce(env, &key, paused);
+        Self::remove(env, &PauseKey::Global);
+        GlobalPauseSetEvent { paused: false }.publish(env);
+    }
+
+    #[only_owner]
+    fn pause_project(env: &Env, project_key_hash: BytesN<32>) {
+        Self::extend_instance_ttl(env);
+        Self::pause_with_next_nonce(env, &PauseKey::Project(project_key_hash.clone()));
         ProjectPauseSetEvent {
             project_key_hash,
-            paused,
+            paused: true,
         }
         .publish(env);
     }
 
     #[only_owner]
-    fn set_version_pause(env: &Env, wasm_hash: BytesN<32>, paused: bool) {
+    fn unpause_project(env: &Env, project_key_hash: BytesN<32>) {
         Self::extend_instance_ttl(env);
-        let key = PauseKey::Version(wasm_hash.clone());
-        if paused {
-            Self::write(env, &key, &true);
-        } else {
-            env.storage().persistent().remove(&key);
+        Self::remove(env, &PauseKey::Project(project_key_hash.clone()));
+        ProjectPauseSetEvent {
+            project_key_hash,
+            paused: false,
         }
-        VersionPauseSetEvent { wasm_hash, paused }.publish(env);
+        .publish(env);
     }
 
     #[only_owner]
-    fn set_wallet_pause(env: &Env, wallet: Address, paused: bool) {
+    fn pause_version(env: &Env, wasm_hash: BytesN<32>) {
         Self::extend_instance_ttl(env);
-        let key = PauseKey::Wallet(wallet.clone());
-        Self::set_pause_with_nonce(env, &key, paused);
-        WalletPauseSetEvent { wallet, paused }.publish(env);
+        Self::write(env, &PauseKey::Version(wasm_hash.clone()), &true);
+        VersionPauseSetEvent {
+            wasm_hash,
+            paused: true,
+        }
+        .publish(env);
+    }
+
+    #[only_owner]
+    fn unpause_version(env: &Env, wasm_hash: BytesN<32>) {
+        Self::extend_instance_ttl(env);
+        Self::remove(env, &PauseKey::Version(wasm_hash.clone()));
+        VersionPauseSetEvent {
+            wasm_hash,
+            paused: false,
+        }
+        .publish(env);
+    }
+
+    #[only_owner]
+    fn pause_wallet(env: &Env, wallet: Address) {
+        Self::extend_instance_ttl(env);
+        Self::pause_with_next_nonce(env, &PauseKey::Wallet(wallet.clone()));
+        WalletPauseSetEvent {
+            wallet,
+            paused: true,
+        }
+        .publish(env);
+    }
+
+    #[only_owner]
+    fn unpause_wallet(env: &Env, wallet: Address) {
+        Self::extend_instance_ttl(env);
+        Self::remove(env, &PauseKey::Wallet(wallet.clone()));
+        WalletPauseSetEvent {
+            wallet,
+            paused: false,
+        }
+        .publish(env);
     }
 
     fn transfer_ownership(env: &Env, new_pauser_account: Address, live_until_ledger: u32) {
