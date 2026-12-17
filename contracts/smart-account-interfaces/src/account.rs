@@ -36,4 +36,15 @@ pub trait SmartAccountInterface {
     fn is_plugin_installed(env: &Env, plugin: Address) -> bool;
     /// Gets the pause registry and project key, written once at creation or migration.
     fn get_pause_config(env: &Env) -> Option<PauseConfig>;
+
+    /// Blocks every signer the wallet has and stores `new_signers` under a new
+    /// signer generation. Needs at least one admin in `new_signers`.
+    fn rotate_signers(env: &Env, new_signers: Vec<Signer>) -> Result<(), SmartAccountError>;
+
+    /// Ends every pause that covers the wallet now. Fails when the wallet is not
+    /// paused, or when the registry's pause nonce is not `expected_pause_nonce`.
+    fn unpause(env: &Env, expected_pause_nonce: u64) -> Result<(), SmartAccountError>;
+
+    /// The number of signer rotations the wallet has had.
+    fn get_signer_generation(env: &Env) -> u32;
 }

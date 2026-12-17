@@ -6,7 +6,7 @@ use crate::config::{ADMIN_COUNT_KEY, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESH
 use crate::error::Error;
 use crate::events::PluginAuthFailedEvent;
 use crate::pause::{load_pause_config, load_unpause_nonce};
-use crate::stored_signer::load_signer;
+use crate::stored_signer::{load_signer, signer_storage_key};
 use smart_account_interfaces::{PausableRegistryClient, SmartAccountPluginClient};
 use smart_account_interfaces::{SignerKey, SignerRole};
 use soroban_sdk::{auth::Context, crypto::Hash, Env, Vec};
@@ -40,7 +40,7 @@ impl Authorizer {
             }
 
             env.storage().persistent().extend_ttl(
-                &signer_key,
+                &signer_storage_key(env, &signer_key),
                 PERSISTENT_TTL_THRESHOLD,
                 PERSISTENT_EXTEND_TO,
             );

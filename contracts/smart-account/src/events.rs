@@ -94,3 +94,17 @@ pub struct UpgradeStartedEvent {
 pub struct UpgradeCompletedEvent {
     pub contract: Address,
 }
+
+/// Emitted when a signer rotation blocks every earlier signer.
+#[contractevent(topics = ["signer", "rotated"])]
+#[derive(Clone)]
+pub struct SignersRotatedEvent {
+    pub signer_generation: u32,
+}
+
+/// Emitted when the wallet ends every pause that covers it.
+#[contractevent(topics = ["wallet", "unpaused"])]
+#[derive(Clone)]
+pub struct WalletUnpausedEvent {
+    pub unpause_nonce: u64,
+}

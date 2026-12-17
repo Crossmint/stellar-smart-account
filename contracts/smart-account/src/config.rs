@@ -5,6 +5,7 @@ pub const ADMIN_COUNT_KEY: soroban_sdk::Symbol = symbol_short!("admin_cnt");
 pub const CONTRACT_VERSION_KEY: soroban_sdk::Symbol = symbol_short!("version");
 pub const PAUSE_CONFIG_KEY: soroban_sdk::Symbol = symbol_short!("pause_cfg");
 pub const UNPAUSE_NONCE_KEY: soroban_sdk::Symbol = symbol_short!("unpause_n");
+pub const SIGNER_GENERATION_KEY: soroban_sdk::Symbol = symbol_short!("signr_gen");
 pub const CURRENT_CONTRACT_VERSION: u32 = 4;
 
 pub const DAY_IN_LEDGERS: u32 = 17_280;
