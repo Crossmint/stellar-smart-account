@@ -8,7 +8,8 @@
 extern crate alloc;
 extern crate std;
 
-use smart_account_interfaces::PauseConfig;
+use pause_registry::PauseRegistry;
+use smart_account_interfaces::{PauseConfig, PauseRegistryClient, PauseScope};
 use soroban_sdk::auth::Context;
 use soroban_sdk::{
     auth::ContractContext,
@@ -1438,24 +1439,50 @@ fn test_migrate_v1_to_v2_on_v2_account_rejected() {
     );
 }
 
-#[test]
-fn test_migrate_v1_account_lands_on_version_4() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (contract_id, keypair) = deploy_v1_with_ed25519_admin(&env);
-    let pk = BytesN::from_array(&env, &keypair.verifying_key().to_bytes());
-    v1::Client::new(&env, &contract_id).upgrade(&upload_v2_wasm(&env));
+fn migrate_v1_account(env: &Env) -> (Address, BytesN<32>) {
+    let (contract_id, keypair) = deploy_v1_with_ed25519_admin(env);
+    let pk = BytesN::from_array(env, &keypair.verifying_key().to_bytes());
+    v1::Client::new(env, &contract_id).upgrade(&upload_v2_wasm(env));
 
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::migrate(
-            &env,
+            env,
             MigrationData::V1ToV2(V1ToV2MigrationData {
-                signers_to_migrate: vec![&env, V1SignerKey::Ed25519(pk.clone())],
+                signers_to_migrate: vec![env, V1SignerKey::Ed25519(pk.clone())],
                 expected_signer_count: 1,
                 expected_admin_count: 1,
             }),
         );
     });
+    (contract_id, pk)
+}
+
+#[test]
+fn test_migrated_v1_account_links_to_the_pause_registry() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (contract_id, _) = migrate_v1_account(&env);
+    let registry = env.register(PauseRegistry, (Address::generate(&env),));
+    let config = PauseConfig {
+        registry: registry.clone(),
+        project_key_hash: BytesN::random(&env),
+    };
+
+    let linked = env.as_contract(&contract_id, || {
+        SmartAccount::set_pause_config(&env, config)
+    });
+    PauseRegistryClient::new(&env, &registry).pause(&PauseScope::Wallet(contract_id.clone()));
+
+    assert_eq!(linked, Ok(()));
+    let paused = env.as_contract(&contract_id, || SmartAccount::is_paused(&env));
+    assert_eq!(paused, Ok(true));
+}
+
+#[test]
+fn test_migrate_v1_account_lands_on_version_4() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (contract_id, pk) = migrate_v1_account(&env);
 
     let stored: Val = env.as_contract(&contract_id, || {
         env.storage()
