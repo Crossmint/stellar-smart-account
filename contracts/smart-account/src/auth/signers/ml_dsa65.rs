@@ -7,11 +7,20 @@ use soroban_sdk::{crypto::Hash, Bytes, Env};
 impl SignatureVerifier for MlDsa65Signer {
     fn verify(&self, env: &Env, payload: &Hash<32>, proof: &SignerProof) -> Result<(), Error> {
         match proof {
-            SignerProof::MlDsa65(signature) => {
+            SignerProof::MlDsa65(proof) => {
+                if env
+                    .crypto()
+                    .sha256(&proof.public_key.clone().into())
+                    .to_bytes()
+                    != self.public_key_hash
+                {
+                    return Err(Error::InvalidPublicKey);
+                }
+                ml_dsa::validate_public_key(&proof.public_key.to_array())?;
                 env.crypto().ml_dsa_65_verify(
-                    &self.public_key,
+                    &proof.public_key,
                     &Bytes::from(payload.to_bytes()),
-                    signature,
+                    &proof.signature,
                     &Bytes::new(env),
                 );
                 Ok(())
@@ -21,6 +30,6 @@ impl SignatureVerifier for MlDsa65Signer {
     }
 
     fn validate_public_key(&self) -> Result<(), Error> {
-        ml_dsa::validate_public_key(&self.public_key.to_array())
+        Ok(())
     }
 }

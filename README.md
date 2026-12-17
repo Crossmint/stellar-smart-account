@@ -95,11 +95,11 @@ cargo test
 | **Ed25519** | 32-byte public key | The public key |
 | **Secp256r1** | 65-byte uncompressed public key | The public key |
 | **WebAuthn** (passkey) | Credential ID and 65-byte secp256r1 public key | The credential ID |
-| **ML-DSA-65** (post-quantum) | 1952-byte public key | SHA-256 of the public key |
-| **ML-DSA-87** (post-quantum) | 2592-byte public key | SHA-256 of the public key |
+| **ML-DSA-65** (post-quantum) | SHA-256 of the 1952-byte public key | SHA-256 of the public key |
+| **ML-DSA-87** (post-quantum) | SHA-256 of the 2592-byte public key | SHA-256 of the public key |
 | **Multisig** | Members (any type above) and a threshold | The multisig ID |
 
-An ML-DSA signer signs the 32-byte authorization payload with pure ML-DSA (FIPS 204) and an empty context. Verification uses the `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions, which need protocol 30 or later. ML-DSA-65 (security category 3) costs less to store and to verify, and ML-DSA-87 (category 5) gives a larger security margin. To require a classic signature and a post-quantum signature together, put both keys in a multisig with a threshold of 2. One transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys, because the network limits contract events to 16,384 bytes per transaction. See [`contracts/smart-account/README.md`](contracts/smart-account/README.md#ml-dsa-signers) for details.
+An ML-DSA signer signs the 32-byte authorization payload with pure ML-DSA (FIPS 204) and an empty context. The account stores only the SHA-256 hash of the public key, and each proof carries the public key with the signature. Verification uses the `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions, which need protocol 30 or later. ML-DSA-65 (security category 3) costs less to verify and adds less to each transaction, and ML-DSA-87 (category 5) gives a larger security margin. To require a classic signature and a post-quantum signature together, put both keys in a multisig with a threshold of 2. See [`contracts/smart-account/README.md`](contracts/smart-account/README.md#ml-dsa-signers) for details.
 
 ### Signer Roles
 

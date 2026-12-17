@@ -306,6 +306,7 @@ impl TestSignerTrait for WebauthnTestSigner {
     }
 }
 
+use crate::auth::proof::{MlDsa65Proof, MlDsa87Proof};
 use ml_dsa::{signature::Signer as _, MlDsa65, MlDsa87, Seed, SigningKey as MlDsaSigningKey};
 use smart_account_interfaces::{MlDsa65Signer, MlDsa87Signer};
 
@@ -317,6 +318,10 @@ impl MlDsa65TestSigner {
     pub fn public_key(&self, env: &Env) -> BytesN<1952> {
         let encoded = self.0.as_ref().encode();
         BytesN::from_array(env, encoded.as_slice().try_into().unwrap())
+    }
+
+    pub fn public_key_hash(&self, env: &Env) -> BytesN<32> {
+        BytesN::from_array(env, &Sha256::digest(self.0.as_ref().encode()).into())
     }
 }
 
@@ -330,17 +335,19 @@ impl TestSignerTrait for MlDsa65TestSigner {
 
     #[allow(clippy::wrong_self_convention)]
     fn into_signer(&self, env: &Env) -> Signer {
-        Signer::MlDsa65(MlDsa65Signer::new(self.public_key(env)), self.1.clone())
+        Signer::MlDsa65(
+            MlDsa65Signer::new(self.public_key_hash(env)),
+            self.1.clone(),
+        )
     }
 
     fn sign(&self, env: &Env, payload: &BytesN<32>) -> (SignerKey, SignerProof) {
         let signature = self.0.sign(&payload.to_array()).encode();
-        let signer_key = MlDsa65Signer::new(self.public_key(env)).into();
-        let proof = SignerProof::MlDsa65(BytesN::from_array(
-            env,
-            signature.as_slice().try_into().unwrap(),
-        ));
-        (signer_key, proof)
+        let proof = SignerProof::MlDsa65(MlDsa65Proof {
+            public_key: self.public_key(env),
+            signature: BytesN::from_array(env, signature.as_slice().try_into().unwrap()),
+        });
+        (SignerKey::MlDsa65(self.public_key_hash(env)), proof)
     }
 }
 
@@ -352,6 +359,10 @@ impl MlDsa87TestSigner {
     pub fn public_key(&self, env: &Env) -> BytesN<2592> {
         let encoded = self.0.as_ref().encode();
         BytesN::from_array(env, encoded.as_slice().try_into().unwrap())
+    }
+
+    pub fn public_key_hash(&self, env: &Env) -> BytesN<32> {
+        BytesN::from_array(env, &Sha256::digest(self.0.as_ref().encode()).into())
     }
 }
 
@@ -365,16 +376,18 @@ impl TestSignerTrait for MlDsa87TestSigner {
 
     #[allow(clippy::wrong_self_convention)]
     fn into_signer(&self, env: &Env) -> Signer {
-        Signer::MlDsa87(MlDsa87Signer::new(self.public_key(env)), self.1.clone())
+        Signer::MlDsa87(
+            MlDsa87Signer::new(self.public_key_hash(env)),
+            self.1.clone(),
+        )
     }
 
     fn sign(&self, env: &Env, payload: &BytesN<32>) -> (SignerKey, SignerProof) {
         let signature = self.0.sign(&payload.to_array()).encode();
-        let signer_key = MlDsa87Signer::new(self.public_key(env)).into();
-        let proof = SignerProof::MlDsa87(BytesN::from_array(
-            env,
-            signature.as_slice().try_into().unwrap(),
-        ));
-        (signer_key, proof)
+        let proof = SignerProof::MlDsa87(MlDsa87Proof {
+            public_key: self.public_key(env),
+            signature: BytesN::from_array(env, signature.as_slice().try_into().unwrap()),
+        });
+        (SignerKey::MlDsa87(self.public_key_hash(env)), proof)
     }
 }

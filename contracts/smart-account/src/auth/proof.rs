@@ -12,13 +12,27 @@ pub struct WebauthnSignature {
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
+pub struct MlDsa65Proof {
+    pub public_key: BytesN<1952>,
+    pub signature: BytesN<3309>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct MlDsa87Proof {
+    pub public_key: BytesN<2592>,
+    pub signature: BytesN<4627>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SignerProof {
     Ed25519(BytesN<64>),
     Secp256r1(BytesN<64>),
     Webauthn(WebauthnSignature),
     Multisig(Map<SignerKey, SignerProof>),
-    MlDsa65(BytesN<3309>),
-    MlDsa87(BytesN<4627>),
+    MlDsa65(MlDsa65Proof),
+    MlDsa87(MlDsa87Proof),
 }
 
 #[contracttype]
