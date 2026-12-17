@@ -1,5 +1,6 @@
 extern crate std;
 
+use smart_account_interfaces::PauseConfig;
 use soroban_sdk::auth::{Context, ContractContext};
 use soroban_sdk::testutils::{BytesN as _, Events, Ledger as _};
 use soroban_sdk::xdr::{ScErrorCode, ScErrorType};
@@ -238,6 +239,7 @@ fn happy_path_external_policy_authorizes() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     configure_mock(&env, &mock_id, MODE_ALLOW, MODE_ALLOW, MODE_ALLOW);
@@ -270,6 +272,7 @@ fn intentional_rejection_emits_no_failure_event() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     configure_mock(&env, &mock_id, MODE_REJECT, MODE_ALLOW, MODE_ALLOW);
@@ -315,6 +318,7 @@ fn signer_key_is_forwarded_to_permission_contract() {
         (
             vec![&env, admin.into_signer(&env), standard_signer],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     configure_mock(&env, &mock_id, MODE_ALLOW, MODE_ALLOW, MODE_ALLOW);
@@ -361,6 +365,7 @@ fn permission_can_distinguish_between_signers_sharing_a_contract() {
                 denied.into_signer(&env),
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     configure_mock(&env, &mock_id, MODE_REQUIRE_KEY, MODE_ALLOW, MODE_ALLOW);
@@ -428,6 +433,7 @@ fn multi_key_bundle_uses_correct_key_per_signer() {
                 signer_b_full,
             ],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     configure_mock(&env, &mock_id, MODE_REQUIRE_KEY, MODE_ALLOW, MODE_ALLOW);
@@ -466,6 +472,7 @@ fn panicking_is_authorized_is_contained() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     configure_mock(&env, &mock_id, MODE_PANIC, MODE_ALLOW, MODE_ALLOW);
@@ -502,7 +509,14 @@ fn rejecting_on_add_fails_signer_registration() {
         0,
     ))
     .into_signer(&env);
-    let contract_id = env.register(SmartAccount, (vec![&env, admin], Vec::<Address>::new(&env)));
+    let contract_id = env.register(
+        SmartAccount,
+        (
+            vec![&env, admin],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
+    );
 
     env.mock_all_auths();
     let result = env.as_contract(&contract_id, || SmartAccount::add_signer(&env, standard));
@@ -523,7 +537,14 @@ fn panicking_on_add_fails_signer_registration() {
         0,
     ))
     .into_signer(&env);
-    let contract_id = env.register(SmartAccount, (vec![&env, admin], Vec::<Address>::new(&env)));
+    let contract_id = env.register(
+        SmartAccount,
+        (
+            vec![&env, admin],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
+    );
 
     env.mock_all_auths();
     let result = env.as_contract(&contract_id, || SmartAccount::add_signer(&env, standard));
@@ -548,7 +569,11 @@ fn rejecting_on_add_fails_account_construction() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         env.register(
             SmartAccount,
-            (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+            (
+                vec![&env, admin, standard],
+                Vec::<Address>::new(&env),
+                None::<PauseConfig>,
+            ),
         );
     }));
 
@@ -570,7 +595,11 @@ fn failing_on_revoke_emits_one_callback_failed_event() {
     let standard_key: SignerKey = standard.clone().into();
     let contract_id = env.register(
         SmartAccount,
-        (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+        (
+            vec![&env, admin, standard],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 
     env.mock_all_auths();
@@ -594,7 +623,11 @@ fn rejecting_on_revoke_does_not_block_revocation() {
     let standard_key: SignerKey = standard.clone().into();
     let contract_id = env.register(
         SmartAccount,
-        (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+        (
+            vec![&env, admin, standard],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 
     env.mock_all_auths();
@@ -626,7 +659,11 @@ fn panicking_on_revoke_does_not_block_revocation() {
     let standard_key: SignerKey = standard.clone().into();
     let contract_id = env.register(
         SmartAccount,
-        (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+        (
+            vec![&env, admin, standard],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 
     env.mock_all_auths();
@@ -667,6 +704,7 @@ fn budget_exhausting_on_revoke_blocks_revocation_until_signer_expires() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
     let authorize = || {
@@ -750,6 +788,7 @@ fn external_policy_can_authorize_when_sibling_rejects() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -784,6 +823,7 @@ fn two_external_policys_short_circuit_on_first_match() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -819,6 +859,7 @@ fn admin_signer_in_bundle_authorizes_when_external_policy_rejects() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -866,6 +907,7 @@ fn standard_signer_with_permission_cannot_perform_admin_ops() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -911,6 +953,7 @@ fn expired_signer_is_rejected_before_permission_is_invoked() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -958,7 +1001,11 @@ fn on_add_is_invoked_with_correct_signer_key() {
 
     env.register(
         SmartAccount,
-        (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+        (
+            vec![&env, admin, standard],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 
     let mock = MockPolicyClient::new(&env, &mock_id);
@@ -981,7 +1028,11 @@ fn on_revoke_is_invoked_with_correct_signer_key() {
     let standard_key: SignerKey = standard.clone().into();
     let contract_id = env.register(
         SmartAccount,
-        (vec![&env, admin, standard], Vec::<Address>::new(&env)),
+        (
+            vec![&env, admin, standard],
+            Vec::<Address>::new(&env),
+            None::<PauseConfig>,
+        ),
     );
 
     env.mock_all_auths();
@@ -1018,6 +1069,7 @@ fn update_to_different_policy_address_fires_revoke_then_add() {
         (
             vec![&env, admin, standard_v1.clone()],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -1060,6 +1112,7 @@ fn update_to_identical_permission_is_a_noop_for_external() {
         (
             vec![&env, admin, standard.clone()],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -1147,6 +1200,7 @@ fn wrong_abi_is_authorized_is_treated_as_fault() {
         (
             vec![&env, admin.into_signer(&env), standard.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

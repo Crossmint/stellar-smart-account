@@ -1,5 +1,6 @@
 extern crate std;
 
+use smart_account_interfaces::PauseConfig;
 use soroban_sdk::{testutils::BytesN as _, vec, Address, BytesN, Env, Vec};
 
 use crate::{
@@ -133,6 +134,7 @@ fn register(
         (
             vec![env, admin.into_signer(env), existing],
             Vec::<Address>::new(env),
+            None::<PauseConfig>,
         ),
     );
     let client = SmartAccountClient::new(env, &contract_id);

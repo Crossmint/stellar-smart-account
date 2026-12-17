@@ -1,3 +1,4 @@
+use smart_account_interfaces::PauseConfig;
 use soroban_sdk::{map, testutils::BytesN as _, vec, Address, Bytes, BytesN, IntoVal, Vec};
 
 use crate::{
@@ -63,6 +64,7 @@ fn test_secp256r1_end_to_end_auth() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

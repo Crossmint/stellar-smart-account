@@ -1,0 +1,19 @@
+[package]
+name = "pause-registry"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+smart-account-interfaces = { workspace = true }
+stellar-access = { workspace = true }
+stellar-macros = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

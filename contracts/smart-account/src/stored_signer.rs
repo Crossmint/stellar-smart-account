@@ -9,6 +9,94 @@ use soroban_sdk::{
     contracttype, symbol_short, Address, BytesN, Env, FromVal, IntoVal, Symbol, TryFromVal, Val,
     Vec,
 };
+use storage::Storage;
+
+use crate::config::{PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD};
+
+const GENERATION_KEY: Symbol = symbol_short!("sig_gen");
+
+#[contracttype]
+enum Slot {
+    Signer(u32, SignerKey),
+}
+
+pub struct SignerSet;
+
+impl SignerSet {
+    pub fn get(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAccountError> {
+        let Some(stored) = env
+            .storage()
+            .persistent()
+            .get::<_, Val>(&Self::slot(env, key))
+        else {
+            return Ok(None);
+        };
+        if has_version_tag(env, &stored) {
+            let StoredSigner::V3(signer) = StoredSigner::from_val(env, &stored);
+            return Ok(Some(signer));
+        }
+        let untagged = UntaggedSigner::try_from_val(env, &stored)
+            .map_err(|_| SmartAccountError::MigrationSignerTypeMismatch)?;
+        convert_signer(env, untagged).map(Some)
+    }
+
+    pub fn contains(env: &Env, key: &SignerKey) -> bool {
+        Storage::persistent().has(env, &Self::slot(env, key))
+    }
+
+    pub fn insert(env: &Env, signer: &Signer) -> Result<(), SmartAccountError> {
+        Self::write(env, signer, Storage::store)
+    }
+
+    pub fn replace(env: &Env, signer: &Signer) -> Result<(), SmartAccountError> {
+        Self::write(env, signer, Storage::update)
+    }
+
+    pub fn remove(env: &Env, key: &SignerKey) -> Result<(), SmartAccountError> {
+        Ok(Storage::persistent().delete(env, &Self::slot(env, key))?)
+    }
+
+    pub fn extend_ttl(env: &Env, key: &SignerKey) {
+        env.storage().persistent().extend_ttl(
+            &Self::slot(env, key),
+            PERSISTENT_TTL_THRESHOLD,
+            PERSISTENT_EXTEND_TO,
+        );
+    }
+
+    pub fn retire(env: &Env) -> u32 {
+        let generation = Self::generation(env) + 1;
+        env.storage().instance().set(&GENERATION_KEY, &generation);
+        generation
+    }
+
+    fn generation(env: &Env) -> u32 {
+        env.storage().instance().get(&GENERATION_KEY).unwrap_or(0)
+    }
+
+    fn slot(env: &Env, key: &SignerKey) -> Val {
+        match Self::generation(env) {
+            0 => key.into_val(env),
+            generation => Slot::Signer(generation, key.clone()).into_val(env),
+        }
+    }
+
+    fn write(
+        env: &Env,
+        signer: &Signer,
+        put: impl FnOnce(&Storage, &Env, &Val, &Val) -> Result<(), storage::Error>,
+    ) -> Result<(), SmartAccountError> {
+        let key: SignerKey = signer.clone().into();
+        put(
+            &Storage::persistent(),
+            env,
+            &Self::slot(env, &key),
+            &signer_to_stored_val(env, signer),
+        )?;
+        Self::extend_ttl(env, &key);
+        Ok(())
+    }
+}
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -60,19 +148,6 @@ pub fn has_version_tag(env: &Env, stored: &Val) -> bool {
         .and_then(|parts| parts.first())
         .and_then(|tag| Symbol::try_from_val(env, &tag).ok())
         == Some(symbol_short!("V3"))
-}
-
-pub fn load_signer(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAccountError> {
-    let Some(stored) = env.storage().persistent().get::<_, Val>(key) else {
-        return Ok(None);
-    };
-    if has_version_tag(env, &stored) {
-        let StoredSigner::V3(signer) = StoredSigner::from_val(env, &stored);
-        return Ok(Some(signer));
-    }
-    let untagged = UntaggedSigner::try_from_val(env, &stored)
-        .map_err(|_| SmartAccountError::MigrationSignerTypeMismatch)?;
-    convert_signer(env, untagged).map(Some)
 }
 
 pub fn signer_to_stored_val(env: &Env, signer: &Signer) -> Val {

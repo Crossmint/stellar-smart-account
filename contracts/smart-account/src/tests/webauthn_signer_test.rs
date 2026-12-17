@@ -1,3 +1,4 @@
+use smart_account_interfaces::PauseConfig;
 use soroban_sdk::{map, testutils::BytesN as _, vec, Address, Bytes, BytesN, IntoVal, Vec};
 
 use crate::{
@@ -80,6 +81,7 @@ fn test_webauthn_end_to_end_auth() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -142,6 +144,7 @@ fn test_webauthn_end_to_end_auth_rejects_missing_user_verification() {
         (
             vec![&env, test_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

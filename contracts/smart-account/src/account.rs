@@ -10,17 +10,20 @@ use crate::config::{
 use crate::error::Error;
 use crate::events::{
     PluginInstalledEvent, PluginUninstallFailedEvent, PluginUninstalledEvent, SignerAddedEvent,
-    SignerRevokedEvent, SignerUpdatedEvent, UpgradeCompletedEvent, UpgradeStartedEvent,
+    SignerRevokedEvent, SignerUpdatedEvent, SignersRetiredEvent, UpgradeCompletedEvent,
+    UpgradeStartedEvent,
 };
 use crate::handle_nested_result_failure;
 use crate::migration::{run_migration, MigrationData};
+use crate::pause::{ActivePause, PauseLink};
 use crate::plugin::SmartAccountPluginClient;
-use crate::stored_signer::{load_signer, signer_to_stored_val};
+use crate::stored_signer::SignerSet;
 use initializable::{only_not_initialized, Initializable};
 use smart_account_interfaces::SmartAccountError;
 pub use smart_account_interfaces::SmartAccountInterface;
 use smart_account_interfaces::{
-    MultisigMember, MultisigSigner, Signer, SignerKey, SignerPolicy, SignerRole,
+    MultisigMember, MultisigSigner, PauseConfig, PermissionedOp, Signer, SignerKey, SignerPolicy,
+    SignerRole,
 };
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
@@ -68,14 +71,7 @@ impl SmartAccountUpgradeableMigratableInternal for SmartAccount {
 impl SmartAccountUpgradeableMigratable for SmartAccount {
     fn upgrade(e: &Env, new_wasm_hash: BytesN<32>) {
         Self::_require_auth_upgrade(e);
-        upgradeable::ensure_no_pending_migration(e);
-        upgradeable::enable_migration(e);
-        UpgradeStartedEvent {
-            contract: e.current_contract_address(),
-        }
-        .publish(e);
-        e.deployer()
-            .update_current_contract(ContractExecutable::Wasm(new_wasm_hash));
+        Self::start_upgrade(e, new_wasm_hash);
     }
 
     fn migrate(e: &Env, migration_data: MigrationData) {
@@ -112,24 +108,16 @@ impl SmartAccount {
 /// for all administrative operations on the smart account.
 #[contractimpl]
 impl SmartAccountInterface for SmartAccount {
-    fn __constructor(env: Env, signers: Vec<Signer>, plugins: Vec<Address>) {
+    fn __constructor(
+        env: Env,
+        signers: Vec<Signer>,
+        plugins: Vec<Address>,
+        pause_config: Option<PauseConfig>,
+    ) {
         only_not_initialized!(&env);
         Self::extend_instance_ttl(&env);
 
-        // Check that there is at least one admin signer to prevent the contract from being locked out.
-        if !signers.iter().any(|s| s.role() == SignerRole::Admin) {
-            panic_with_error!(env, Error::InsufficientPermissionsOnCreation);
-        }
-
-        // Initialize admin count to 0 before adding signers
-        Storage::persistent()
-            .store(&env, &ADMIN_COUNT_KEY, &0u32)
-            .unwrap_or_else(|e| panic_with_error!(env, Error::from(e)));
-
-        // Register signers. Duplication will fail
-        for signer in signers.iter() {
-            SmartAccount::add_signer(&env, signer).unwrap_or_else(|e| panic_with_error!(env, e));
-        }
+        Self::install_signers(&env, &signers).unwrap_or_else(|e| panic_with_error!(env, e));
 
         // Initialize plugins storage
         let storage = Storage::instance();
@@ -140,6 +128,10 @@ impl SmartAccountInterface for SmartAccount {
         for plugin in plugins {
             SmartAccount::install_plugin(&env, plugin)
                 .unwrap_or_else(|e| panic_with_error!(env, e));
+        }
+
+        if let Some(config) = pause_config {
+            PauseLink::establish(&env, config).unwrap_or_else(|e| panic_with_error!(env, e));
         }
 
         // Set the contract version so future migrations know the starting point
@@ -153,38 +145,7 @@ impl SmartAccountInterface for SmartAccount {
 
     fn add_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError> {
         Self::require_auth_if_initialized(env);
-
-        if let Signer::Multisig(ref multisig, _) = signer {
-            Self::validate_multisig(env, multisig)?;
-        }
-        signer.validate_public_key()?;
-        Self::validate_signer_expiration(env, &signer)?;
-
-        // Validate: Some(empty_vec) is not allowed — use None for no policies
-        if let SignerRole::Standard(Some(ref policies), _) = signer.role() {
-            if policies.is_empty() {
-                return Err(SmartAccountError::InvalidPolicy);
-            }
-            Self::validate_unique_policy_identities(env, policies)?;
-        }
-
-        let key = signer.clone().into();
-        let storage = Storage::persistent();
-        storage.store::<SignerKey, Val>(env, &key, &signer_to_stored_val(env, &signer))?;
-        storage.extend_ttl(env, &key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_EXTEND_TO);
-
-        // Handle role-specific initialization
-        match signer.role() {
-            SignerRole::Standard(policies, _) => {
-                Self::activate_policies(env, &key, &policies)?;
-            }
-            SignerRole::Admin => {
-                Self::increment_admin_count(env)?;
-            }
-        }
-        SignerAddedEvent::from(signer).publish(env);
-
-        Ok(())
+        Self::enroll_signer(env, signer)
     }
 
     fn update_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError> {
@@ -205,15 +166,12 @@ impl SmartAccountInterface for SmartAccount {
         }
 
         let key = signer.clone().into();
-        let storage = Storage::persistent();
-        let old_signer = load_signer(env, &key)?.ok_or(SmartAccountError::SignerNotFound)?;
+        let old_signer = SignerSet::get(env, &key)?.ok_or(SmartAccountError::SignerNotFound)?;
 
         // Handle role transitions: admin count and policy lifecycle callbacks
         Self::handle_role_transition(env, &key, &old_signer.role(), &signer.role())?;
 
-        // Update the signer in storage
-        storage.update::<SignerKey, Val>(env, &key, &signer_to_stored_val(env, &signer))?;
-        storage.extend_ttl(env, &key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_EXTEND_TO);
+        SignerSet::replace(env, &signer)?;
         SignerUpdatedEvent::from(signer).publish(env);
 
         Ok(())
@@ -222,16 +180,14 @@ impl SmartAccountInterface for SmartAccount {
     fn revoke_signer(env: &Env, signer_key: SignerKey) -> Result<(), SmartAccountError> {
         Self::require_auth_if_initialized(env);
 
-        let storage = Storage::persistent();
-
         let signer_to_revoke =
-            load_signer(env, &signer_key)?.ok_or(SmartAccountError::SignerNotFound)?;
+            SignerSet::get(env, &signer_key)?.ok_or(SmartAccountError::SignerNotFound)?;
 
         if signer_to_revoke.role() == SignerRole::Admin {
             return Err(SmartAccountError::CannotRevokeAdminSigner);
         }
 
-        storage.delete::<SignerKey>(env, &signer_key)?;
+        SignerSet::remove(env, &signer_key)?;
         // Deactivate policies if this is a Standard signer
         if let SignerRole::Standard(policies, _) = signer_to_revoke.role() {
             Self::deactivate_policies(env, &signer_key, &policies)?;
@@ -241,11 +197,11 @@ impl SmartAccountInterface for SmartAccount {
     }
 
     fn get_signer(env: &Env, signer_key: SignerKey) -> Result<Signer, SmartAccountError> {
-        load_signer(env, &signer_key)?.ok_or(SmartAccountError::SignerNotFound)
+        SignerSet::get(env, &signer_key)?.ok_or(SmartAccountError::SignerNotFound)
     }
 
     fn has_signer(env: &Env, signer_key: SignerKey) -> Result<bool, SmartAccountError> {
-        Ok(Storage::persistent().has::<SignerKey>(env, &signer_key))
+        Ok(SignerSet::contains(env, &signer_key))
     }
 
     fn install_plugin(env: &Env, plugin: Address) -> Result<(), SmartAccountError> {
@@ -312,6 +268,35 @@ impl SmartAccountInterface for SmartAccount {
             .unwrap()
             .contains_key(plugin)
     }
+
+    fn set_pause_config(env: &Env, config: PauseConfig) -> Result<(), SmartAccountError> {
+        env.current_contract_address().require_auth();
+        PauseLink::establish(env, config)
+    }
+
+    fn get_pause_config(env: &Env) -> Option<PauseConfig> {
+        PauseLink::load(env).map(|link| link.config)
+    }
+
+    fn is_paused(env: &Env) -> Result<bool, SmartAccountError> {
+        Ok(ActivePause::find(env)?.is_some())
+    }
+
+    fn execute_permissioned(env: &Env, op: PermissionedOp) -> Result<(), SmartAccountError> {
+        env.current_contract_address().require_auth();
+        let pause = ActivePause::find(env)?.ok_or(SmartAccountError::WalletNotPaused)?;
+        match op {
+            PermissionedOp::UpgradeTo(wasm_hash) => Self::start_upgrade(env, wasm_hash),
+            PermissionedOp::ChangeSigners(signers) => {
+                SignersRetiredEvent {
+                    generation: SignerSet::retire(env),
+                }
+                .publish(env);
+                Self::install_signers(env, &signers)?;
+            }
+        }
+        pause.end(env)
+    }
 }
 
 // ============================================================================
@@ -323,6 +308,62 @@ impl SmartAccount {
         env.storage()
             .instance()
             .extend_ttl(INSTANCE_TTL_THRESHOLD, INSTANCE_EXTEND_TO);
+    }
+
+    fn start_upgrade(env: &Env, new_wasm_hash: BytesN<32>) {
+        upgradeable::ensure_no_pending_migration(env);
+        upgradeable::enable_migration(env);
+        UpgradeStartedEvent {
+            contract: env.current_contract_address(),
+        }
+        .publish(env);
+        env.deployer()
+            .update_current_contract(ContractExecutable::Wasm(new_wasm_hash));
+    }
+
+    fn install_signers(env: &Env, signers: &Vec<Signer>) -> Result<(), SmartAccountError> {
+        if !signers
+            .iter()
+            .any(|signer| signer.role() == SignerRole::Admin)
+        {
+            return Err(SmartAccountError::InsufficientPermissionsOnCreation);
+        }
+        env.storage().persistent().set(&ADMIN_COUNT_KEY, &0u32);
+        for signer in signers.iter() {
+            Self::enroll_signer(env, signer)?;
+        }
+        Ok(())
+    }
+
+    fn enroll_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError> {
+        if let Signer::Multisig(ref multisig, _) = signer {
+            Self::validate_multisig(env, multisig)?;
+        }
+        signer.validate_public_key()?;
+        Self::validate_signer_expiration(env, &signer)?;
+
+        // Validate: Some(empty_vec) is not allowed — use None for no policies
+        if let SignerRole::Standard(Some(ref policies), _) = signer.role() {
+            if policies.is_empty() {
+                return Err(SmartAccountError::InvalidPolicy);
+            }
+            Self::validate_unique_policy_identities(env, policies)?;
+        }
+
+        SignerSet::insert(env, &signer)?;
+
+        // Handle role-specific initialization
+        match signer.role() {
+            SignerRole::Standard(policies, _) => {
+                Self::activate_policies(env, &signer.clone().into(), &policies)?;
+            }
+            SignerRole::Admin => {
+                Self::increment_admin_count(env)?;
+            }
+        }
+        SignerAddedEvent::from(signer).publish(env);
+
+        Ok(())
     }
 
     /// Handles role transitions including admin count management and policy lifecycle callbacks
@@ -631,6 +672,9 @@ impl CustomAccountInterface for SmartAccount {
         auth_contexts: Vec<Context>,
     ) -> Result<(), Error> {
         Self::extend_instance_ttl(&env);
+        if let Some(pause) = ActivePause::find(&env)? {
+            pause.authorize_recovery(&env, &auth_contexts)?;
+        }
         Authorizer::check(&env, signature_payload, &auth_payloads, &auth_contexts)?;
         Authorizer::call_plugins_on_auth(&env, &auth_contexts)?;
         Ok(())

@@ -2,6 +2,7 @@
 
 extern crate std;
 
+use smart_account_interfaces::PauseConfig;
 use soroban_sdk::{
     auth::Context,
     contract, contractimpl, symbol_short,
@@ -97,6 +98,7 @@ fn test_uninstall_plugin_persists_removal() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -185,6 +187,7 @@ fn test_plugin_intentional_rejection_blocks_auth() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -244,6 +247,7 @@ fn test_max_plugins_limit() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 

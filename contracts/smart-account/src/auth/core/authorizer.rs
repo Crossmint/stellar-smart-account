@@ -5,7 +5,7 @@ use crate::auth::signers::SignatureVerifier as _;
 use crate::config::{ADMIN_COUNT_KEY, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY};
 use crate::error::Error;
 use crate::events::PluginAuthFailedEvent;
-use crate::stored_signer::load_signer;
+use crate::stored_signer::SignerSet;
 use smart_account_interfaces::SmartAccountPluginClient;
 use smart_account_interfaces::{SignerKey, SignerRole};
 use soroban_sdk::{auth::Context, crypto::Hash, Env, Vec};
@@ -31,18 +31,14 @@ impl Authorizer {
         let mut standard_signers = Vec::new(env);
 
         for (signer_key, proof) in proof_map.iter() {
-            let signer = load_signer(env, &signer_key)?.ok_or(Error::SignerNotFound)?;
+            let signer = SignerSet::get(env, &signer_key)?.ok_or(Error::SignerNotFound)?;
 
             // Reject expired signers early, before expensive signature verification
             if signer.is_expired(env) {
                 return Err(Error::SignerExpired);
             }
 
-            env.storage().persistent().extend_ttl(
-                &signer_key,
-                PERSISTENT_TTL_THRESHOLD,
-                PERSISTENT_EXTEND_TO,
-            );
+            SignerSet::extend_ttl(env, &signer_key);
             signer.verify(env, &signature_payload, &proof)?;
 
             match signer.role() {
