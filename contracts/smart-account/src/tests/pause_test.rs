@@ -33,7 +33,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug)]
-enum PauseScope {
+pub(super) enum PauseScope {
     Global,
     Project,
     Wallet,
@@ -78,7 +78,11 @@ fn register_registry(env: &Env, pauser: &Address) -> Address {
     env.register(PausableRegistry, (pauser.clone(),))
 }
 
-fn register_wallet(env: &Env, owner: &Ed25519TestSigner, config: Option<PauseConfig>) -> Address {
+pub(super) fn register_wallet(
+    env: &Env,
+    owner: &Ed25519TestSigner,
+    config: Option<PauseConfig>,
+) -> Address {
     env.register(
         SmartAccount,
         (
@@ -89,19 +93,19 @@ fn register_wallet(env: &Env, owner: &Ed25519TestSigner, config: Option<PauseCon
     )
 }
 
-struct Setup {
-    env: Env,
-    wallet: Address,
-    registry: Address,
-    pauser: Address,
-    protected: Address,
-    config: PauseConfig,
-    owner: Ed25519TestSigner,
-    pauser_key: MlDsa65TestSigner,
+pub(super) struct Setup {
+    pub(super) env: Env,
+    pub(super) wallet: Address,
+    pub(super) registry: Address,
+    pub(super) pauser: Address,
+    pub(super) protected: Address,
+    pub(super) config: PauseConfig,
+    pub(super) owner: Ed25519TestSigner,
+    pub(super) pauser_key: MlDsa65TestSigner,
 }
 
 impl Setup {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::build(register_registry, |env, owner, config| {
             register_wallet(env, owner, Some(config.clone()))
         })
@@ -146,7 +150,7 @@ impl Setup {
         }
     }
 
-    fn pause(&self, scope: PauseScope) {
+    pub(super) fn pause(&self, scope: PauseScope) {
         self.env.mock_all_auths();
         let registry = PausableRegistryClient::new(&self.env, &self.registry);
         match scope {
@@ -158,7 +162,7 @@ impl Setup {
     }
 
     /// The hash of the code the wallet runs, as the registry reads it.
-    fn wasm_hash(&self) -> BytesN<32> {
+    pub(super) fn wasm_hash(&self) -> BytesN<32> {
         match self.wallet.executable() {
             Some(Executable::Wasm(wasm_hash)) => wasm_hash,
             other => panic!("the wallet runs no Wasm: {other:?}"),
@@ -250,7 +254,7 @@ impl Setup {
     }
 }
 
-fn assert_outcome(
+pub(super) fn assert_outcome(
     result: Result<(), String>,
     expected_error: Option<&str>,
     case: impl core::fmt::Debug,
@@ -267,7 +271,7 @@ fn assert_outcome(
     }
 }
 
-const WALLET_PAUSED: &str = "Error(Contract, #120)";
+pub(super) const WALLET_PAUSED: &str = "Error(Contract, #120)";
 
 #[test]
 fn test_unpaused_wallet_needs_only_its_signers() {
@@ -485,7 +489,7 @@ fn test_constructor_stores_pause_config() {
 // ============================================================================
 
 /// A legacy Wasm and the migration data variant that moves it to version 4.
-type MigrationPath = (LegacyWasm, fn(PauseConfig) -> MigrationData);
+pub(super) type MigrationPath = (LegacyWasm, fn(PauseConfig) -> MigrationData);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum LegacyWasm {
@@ -531,7 +535,7 @@ fn migrate(env: &Env, wallet: &Address, data: MigrationData) -> Result<(), Error
     }
 }
 
-fn migrated(legacy: LegacyWasm, data: fn(PauseConfig) -> MigrationData) -> Setup {
+pub(super) fn migrated(legacy: LegacyWasm, data: fn(PauseConfig) -> MigrationData) -> Setup {
     Setup::build(register_registry, |env, owner, config| {
         let wallet = legacy.deploy(env, owner);
         upgrade_to_v4(env, &wallet);

@@ -27,6 +27,7 @@ soroban-sdk = "30.0.0"
 # OpenZeppelin's releases pin soroban-sdk 28; only this commit of main is on 30.
 stellar-access = { git = "https://github.com/OpenZeppelin/stellar-contracts", rev = "a3725b841f2209cb686e7597258b71e852c928f1" }
 stellar-macros = { git = "https://github.com/OpenZeppelin/stellar-contracts", rev = "a3725b841f2209cb686e7597258b71e852c928f1" }
+multicall = { path = "contracts/multicall" }
 smart-account = { path = "contracts/smart-account" }
 contract-factory = { path = "contracts/contract-factory" }
 initializable = { path = "contracts/initializable" }

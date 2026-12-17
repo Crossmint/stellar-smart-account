@@ -10,6 +10,7 @@ mod ml_dsa_public_key_test;
 mod multisig_test;
 mod pause_test;
 mod plugin_test;
+mod rotation_test;
 mod secp256r1_signer_test;
 mod signer_management_test;
 mod stored_signer_test;

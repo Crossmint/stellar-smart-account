@@ -2488,6 +2488,7 @@ dependencies = [
  "initializable",
  "log",
  "ml-dsa",
+ "multicall",
  "p256",
  "passkey",
  "pausable-registry",
