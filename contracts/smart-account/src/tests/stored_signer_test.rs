@@ -48,13 +48,13 @@ fn test_add_signer_and_update_signer_store_tagged_entry() {
     client.add_signer(&added);
     assert_eq!(
         stored_entry(&env, &client.address, &key),
-        StoredSigner::V3(added)
+        StoredSigner::V4(added)
     );
 
     client.update_signer(&updated);
     assert_eq!(
         stored_entry(&env, &client.address, &key),
-        StoredSigner::V3(updated)
+        StoredSigner::V4(updated)
     );
 }
 
@@ -124,7 +124,7 @@ fn test_untagged_entry_authorizes_and_gets_tag_on_update() {
         client.update_signer(&signer);
         assert_eq!(
             stored_entry(&env, &client.address, &key),
-            StoredSigner::V3(signer),
+            StoredSigner::V4(signer),
             "{name}"
         );
     }

@@ -2,7 +2,7 @@
 
 To minimize per-call fees while keeping important state durable:
 - Plugins registry (PLUGINS_KEY): Instance storage. It is read on every call inside __check_auth, so bundling it with the contract entry avoids extra reads.
-- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry without the `V3` tag was written by an older version. Each read decodes it with the older layout and converts it to a v3 `Signer`. A read does not write: the entry gets the tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept both layouts.
+- Signers (SignerKey -> StoredSigner::V4(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry with the `V3` tag was written by v3.0.0, which stored the full ML-DSA public key. An entry without a tag was written by an older version. Each read decodes the entry with its layout and converts it to the current `Signer`. An ML-DSA signer or multisig member becomes the SHA-256 of its stored key. A read does not write: the entry gets the `V4` tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept all three layouts.
 - Admin count (ADMIN_COUNT_KEY): Persistent storage.
 - Migration flag (MIGRATING): Instance storage.
 
@@ -315,7 +315,7 @@ ML-DSA-65 costs less to verify and adds less to each transaction. ML-DSA-87 give
 - **Signed message:** the 32-byte authorization payload, signed with pure ML-DSA and an empty context.
 - **Key generation:** generate keys with the FIPS 204 key generation algorithm. Verification rejects a proof with `InvalidPublicKey` when more than one eighth of the `t1` coefficients of its public key are within 16 of 0, 511.5 or 1023. `add_signer` and `update_signer` receive only the hash and cannot check the key. Keys from FIPS 204 key generation pass this check.
 - **Hybrid accounts:** top-level signers are alternatives. To require a classic signature and an ML-DSA signature together, put both keys in a multisig with a threshold of 2.
-- **Accounts from v3.0.0:** v3.0.0 stored the full public key. This version cannot decode an ML-DSA signer, or a multisig with an ML-DSA member, that v3.0.0 stored. Remove such signers before the upgrade.
+- **Accounts from v3.0.0:** v3.0.0 stored the full public key. After the upgrade, such a signer reads as the hash of that key and keeps working with the new proof. Until `update_signer` rewrites the entry, it keeps its v3.0.0 size, and each authorization uses about 0.11M (ML-DSA-65) or 0.14M (ML-DSA-87) more instructions to hash the stored key.
 - **External policies:** an external policy receives the `SignerKey`. A policy contract built against interfaces from before v3 cannot decode `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. Rebuild the policy against the v3 interfaces before you attach it to an ML-DSA signer.
 
 ### Adding New Signer Types
