@@ -23,7 +23,6 @@ use crate::{
     auth::proof::SignatureProofs,
     error::Error,
     migration::{get_contract_version, MigrationData},
-    pause::load_unpause_nonce,
     tests::test_utils::{
         delegate, protected_invocation, register_pauser_account, signature_proofs, to_sc_val,
         AuthRequest, Credentials, Ed25519TestSigner, MlDsa65TestSigner, Protected, ProtectedClient,
@@ -61,7 +60,7 @@ pub struct BreakableRegistry;
 
 #[contractimpl]
 impl BreakableRegistry {
-    pub fn is_paused(env: Env, _wallet: Address, _hash: BytesN<32>, _nonce: u64) -> bool {
+    pub fn is_paused(env: Env, _wallet: Address, _hash: BytesN<32>) -> bool {
         let broken = env.storage().instance().has(&symbol_short!("broken"));
         assert!(!broken, "registry broken");
         false
@@ -74,7 +73,7 @@ impl BreakableRegistry {
     }
 }
 
-fn register_registry(env: &Env, pauser: &Address) -> Address {
+pub(super) fn register_registry(env: &Env, pauser: &Address) -> Address {
     env.register(PausableRegistry, (pauser.clone(),))
 }
 
@@ -113,7 +112,7 @@ impl Setup {
 
     /// `register` deploys what the wallet stores as its registry, and
     /// `create_wallet` deploys the wallet with its owner and that config.
-    fn build(
+    pub(super) fn build(
         register: impl FnOnce(&Env, &Address) -> Address,
         create_wallet: impl FnOnce(&Env, &Ed25519TestSigner, &PauseConfig) -> Address,
     ) -> Self {
@@ -412,7 +411,7 @@ fn test_cosigner_follows_a_transfer_of_the_registry() {
 }
 
 #[test]
-fn test_new_wallet_stores_unpause_nonce_0_and_is_covered_by_an_earlier_pause() {
+fn test_new_wallet_has_unpause_nonce_0_and_is_covered_by_an_earlier_pause() {
     let env = Env::default();
     let pauser_key = MlDsa65TestSigner::generate(SignerRole::Admin);
     let pauser = register_pauser_account(&env, &pauser_key);
@@ -428,10 +427,9 @@ fn test_new_wallet_stores_unpause_nonce_0_and_is_covered_by_an_earlier_pause() {
         |env, owner, config| register_wallet(env, owner, Some(config.clone())),
     );
 
-    let stored = setup
-        .env
-        .as_contract(&setup.wallet, || load_unpause_nonce(&setup.env));
-    assert_eq!(stored, 0);
+    let unpause_nonce =
+        PausableRegistryClient::new(&setup.env, &setup.registry).unpause_nonce(&setup.wallet);
+    assert_eq!(unpause_nonce, 0);
     let result = setup.call(
         Credentials::AddressV2,
         WalletProofs::Owner,
@@ -516,7 +514,7 @@ impl LegacyWasm {
 }
 
 /// Runs the legacy wallet's own `upgrade` to native version 4 code.
-fn upgrade_to_v4(env: &Env, wallet: &Address) {
+pub(super) fn upgrade_to_v4(env: &Env, wallet: &Address) {
     let v4_hash = env.upload_at(BytesN::from_array(env, &[4; 32]), SmartAccount);
     env.mock_all_auths();
     env.invoke_contract::<()>(
@@ -526,7 +524,7 @@ fn upgrade_to_v4(env: &Env, wallet: &Address) {
     );
 }
 
-fn migrate(env: &Env, wallet: &Address, data: MigrationData) -> Result<(), Error> {
+pub(super) fn migrate(env: &Env, wallet: &Address, data: MigrationData) -> Result<(), Error> {
     env.mock_all_auths();
     let function = Symbol::new(env, "migrate");
     match env.try_invoke_contract::<(), Error>(wallet, &function, (data,).into_val(env)) {

@@ -2,7 +2,7 @@
 
 extern crate std;
 
-use smart_account_interfaces::{Ed25519Signer, Signer, SignerRole};
+use smart_account_interfaces::{Ed25519Signer, PausableRegistryError, Signer, SignerRole};
 use soroban_sdk::{
     testutils::{
         storage::{Instance as _, Persistent as _},
@@ -15,8 +15,8 @@ use soroban_sdk::{
 
 use crate::{
     GlobalPauseSetEvent, PausableRegistry, PausableRegistryClient, PauseKey, ProjectPauseSetEvent,
-    VersionPauseSetEvent, WalletPauseSetEvent, PERSISTENT_EXTEND_TO as EXTEND_TO,
-    PERSISTENT_TTL_THRESHOLD as TTL_THRESHOLD,
+    VersionPauseSetEvent, WalletPauseSetEvent, WalletUnpausedSelfEvent,
+    PERSISTENT_EXTEND_TO as EXTEND_TO, PERSISTENT_TTL_THRESHOLD as TTL_THRESHOLD,
 };
 
 const WALLET_WASM: &[u8] = include_bytes!("../../smart-account/testdata/smart_account_v3.wasm");
@@ -24,7 +24,8 @@ const OTHER_WALLET_WASM: &[u8] =
     include_bytes!("../../smart-account/testdata/smart_account_v2.wasm");
 
 /// One call of a setter. The `Other*` variants target a project, wallet or Wasm
-/// hash that the fixture's wallet does not have.
+/// hash that the fixture's wallet does not have. `UnpauseSelf` is the wallet's own
+/// call, with the pause nonce of that moment.
 #[derive(Clone, Copy, Debug)]
 enum Write {
     Global(bool),
@@ -34,6 +35,7 @@ enum Write {
     OtherWallet(bool),
     Version(bool),
     OtherVersion(bool),
+    UnpauseSelf,
 }
 
 use Write::*;
@@ -77,6 +79,12 @@ impl Fixture {
     /// The next call carries the approval of `approver` alone, for exactly this
     /// function and these arguments.
     fn approve_next_call(&self, approver: &Address, function: &str, args: Vec<Val>) {
+        if approver == &self.wallet {
+            // `mock_auths` puts a test contract at the approver's address, and the
+            // wallet would stop running its Wasm. So the wallet approves like this.
+            self.env.mock_all_auths();
+            return;
+        }
         self.env.mock_auths(&[MockAuth {
             address: approver,
             invoke: &MockAuthInvoke {
@@ -152,6 +160,18 @@ impl Fixture {
             OtherWallet(paused) => wallet(&self.other_wallet, paused),
             Version(paused) => version(&self.wasm_hash, paused),
             OtherVersion(paused) => version(&self.other_wasm_hash, paused),
+            UnpauseSelf => {
+                let pause_nonce = self.client().pause_nonce();
+                let event = WalletUnpausedSelfEvent {
+                    wallet: self.wallet.clone(),
+                    unpause_nonce: pause_nonce,
+                };
+                (
+                    "unpause_self",
+                    self.unpause_self_args(&self.wallet, pause_nonce),
+                    event.to_xdr(env, &self.registry),
+                )
+            }
         }
     }
 
@@ -171,17 +191,57 @@ impl Fixture {
             .map_err(|_| ())
     }
 
-    /// Sends the setter calls in order, each approved by the pauser account.
+    /// Sends the calls in order: a setter approved by the pauser account,
+    /// `UnpauseSelf` approved by the wallet.
     fn write(&self, writes: &[Write]) {
         for write in writes {
-            self.try_write(*write, Some(&self.pauser_account))
+            let approver = match write {
+                UnpauseSelf => &self.wallet,
+                _ => &self.pauser_account,
+            };
+            self.try_write(*write, Some(approver))
                 .unwrap_or_else(|_| panic!("{write:?} failed"));
         }
     }
 
-    fn paused(&self, unpause_nonce: u64) -> bool {
+    fn paused(&self) -> bool {
         self.client()
-            .is_paused(&self.wallet, &self.project_key_hash, &unpause_nonce)
+            .is_paused(&self.wallet, &self.project_key_hash)
+    }
+
+    fn unpause_self_args(&self, wallet: &Address, expected_pause_nonce: u64) -> Vec<Val> {
+        (
+            wallet.clone(),
+            self.project_key_hash.clone(),
+            expected_pause_nonce,
+        )
+            .into_val(&self.env)
+    }
+
+    /// `unpause_self` for the fixture's wallet, approved by `approver` or by nobody.
+    /// `Err(None)` is a refusal that is not one of the registry's own errors.
+    fn try_unpause_self(
+        &self,
+        expected_pause_nonce: u64,
+        approver: Option<&Address>,
+    ) -> Result<(), Option<PausableRegistryError>> {
+        let args = self.unpause_self_args(&self.wallet, expected_pause_nonce);
+        match approver {
+            Some(approver) => self.approve_next_call(approver, "unpause_self", args),
+            None => {
+                self.env.set_auths(&[]);
+            }
+        }
+        let result = self.client().try_unpause_self(
+            &self.wallet,
+            &self.project_key_hash,
+            &expected_pause_nonce,
+        );
+        match result {
+            Ok(_) => Ok(()),
+            Err(Ok(error)) => Err(Some(error)),
+            Err(Err(_)) => Err(None),
+        }
     }
 
     fn live_until_ledger(&self) -> u32 {
@@ -210,86 +270,90 @@ const SETTERS: [fn(bool) -> Write; 4] = [Global, Project, Wallet, Version];
 // is_paused
 // ---------------------------------------------------------------------------
 
-/// Each row: the setter calls in order, the wallet's `unpause_nonce`, the answer.
-/// The n-th global, project or wallet pause of a row takes pause nonce n.
+/// Each row: the calls in order, then the answer. The n-th global, project or
+/// wallet pause of a row takes pause nonce n.
 #[test]
 fn test_is_paused_follows_the_pauses_that_cover_the_wallet() {
-    let cases: &[(&str, &[Write], u64, bool)] = &[
-        ("nothing paused", &[], 0, false),
-        ("global", &[Global(true)], 0, true),
-        ("project", &[Project(true)], 0, true),
-        ("wallet", &[Wallet(true)], 0, true),
-        ("version", &[Version(true)], 0, true),
-        ("other project", &[OtherProject(true)], 0, false),
-        ("other wallet", &[OtherWallet(true)], 0, false),
-        ("other version", &[OtherVersion(true)], 0, false),
-        ("global unpaused", &[Global(true), Global(false)], 0, false),
+    let cases: &[(&str, &[Write], bool)] = &[
+        ("nothing paused", &[], false),
+        ("global", &[Global(true)], true),
+        ("project", &[Project(true)], true),
+        ("wallet", &[Wallet(true)], true),
+        ("version", &[Version(true)], true),
+        ("other project", &[OtherProject(true)], false),
+        ("other wallet", &[OtherWallet(true)], false),
+        ("other version", &[OtherVersion(true)], false),
+        ("global unpaused", &[Global(true), Global(false)], false),
+        ("project unpaused", &[Project(true), Project(false)], false),
+        ("wallet unpaused", &[Wallet(true), Wallet(false)], false),
+        ("version unpaused", &[Version(true), Version(false)], false),
         (
-            "project unpaused",
-            &[Project(true), Project(false)],
-            0,
+            "global, then unpause_self",
+            &[Global(true), UnpauseSelf],
             false,
         ),
-        ("wallet unpaused", &[Wallet(true), Wallet(false)], 0, false),
         (
-            "version unpaused",
-            &[Version(true), Version(false)],
-            0,
+            "project, then unpause_self",
+            &[Project(true), UnpauseSelf],
             false,
         ),
-        ("global pause 1, wallet at 1", &[Global(true)], 1, false),
-        ("project pause 1, wallet at 1", &[Project(true)], 1, false),
-        ("wallet pause 1, wallet at 1", &[Wallet(true)], 1, false),
         (
-            "pause 2 after wallet at 1",
-            &[Global(true), Wallet(true)],
-            1,
+            "wallet, then unpause_self",
+            &[Wallet(true), UnpauseSelf],
+            false,
+        ),
+        (
+            "all three, then unpause_self",
+            &[Global(true), Project(true), Wallet(true), UnpauseSelf],
+            false,
+        ),
+        (
+            "later pause of the wallet",
+            &[Global(true), UnpauseSelf, Wallet(true)],
             true,
         ),
         (
-            "pause 2 of the same project",
-            &[Project(true), Project(true)],
-            1,
+            "later pause of the same project",
+            &[Project(true), UnpauseSelf, Project(true)],
             true,
         ),
         (
-            "pause 2 elsewhere",
-            &[Global(true), OtherWallet(true)],
-            1,
+            "later pause elsewhere",
+            &[Global(true), UnpauseSelf, OtherWallet(true)],
             false,
         ),
-        ("version has no nonce", &[Version(true)], u64::MAX, true),
+        (
+            "version has no nonce",
+            &[Version(true), Global(true), UnpauseSelf],
+            true,
+        ),
         (
             "overlap, project unpaused",
             &[Wallet(true), Project(true), Project(false)],
-            0,
             true,
         ),
         (
             "overlap, wallet unpaused",
             &[Wallet(true), Project(true), Wallet(false)],
-            0,
             true,
         ),
         (
             "overlap, both unpaused",
             &[Wallet(true), Project(true), Wallet(false), Project(false)],
-            0,
             false,
         ),
         (
             "version stays when the rest is unpaused",
             &[Version(true), Global(true), Global(false)],
-            0,
             true,
         ),
     ];
 
-    for (case, writes, unpause_nonce, expected) in cases {
+    for (case, writes, expected) in cases {
         let fixture = Fixture::new();
         fixture.write(writes);
 
-        assert_eq!(fixture.paused(*unpause_nonce), *expected, "{case}");
+        assert_eq!(fixture.paused(), *expected, "{case}");
     }
 }
 
@@ -308,7 +372,7 @@ fn test_address_that_runs_no_wasm_is_covered_by_the_other_dimensions() {
 
         let paused = fixture
             .client()
-            .is_paused(&address, &fixture.project_key_hash, &0);
+            .is_paused(&address, &fixture.project_key_hash);
 
         assert_eq!(paused, *expected, "{writes:?}");
     }
@@ -320,7 +384,7 @@ fn test_address_that_runs_no_wasm_is_covered_by_the_other_dimensions() {
 fn test_is_paused_reads_the_same_entries_paused_or_not() {
     let fixture = Fixture::new();
     let read_entries = || {
-        fixture.paused(0);
+        fixture.paused();
         let resources = fixture.env.cost_estimate().resources();
         (resources.memory_read_entries, resources.disk_read_entries)
     };
@@ -391,7 +455,7 @@ fn test_write_not_approved_by_the_pauser_account_is_refused_and_changes_nothing(
                 assert_eq!(result, Err(()), "{case}");
                 // `events().all()` holds the events of the last call only, so read it first.
                 assert_eq!(fixture.env.events().all(), std::vec![], "{case}");
-                assert_eq!(fixture.paused(0), paused_before, "{case}");
+                assert_eq!(fixture.paused(), paused_before, "{case}");
                 assert_eq!(fixture.client().pause_nonce(), nonce_before, "{case}");
             }
         }
@@ -414,17 +478,116 @@ fn test_each_write_emits_its_event() {
 }
 
 // ---------------------------------------------------------------------------
+// unpause_self
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_unpause_self_stores_the_pause_nonce_for_that_wallet_only() {
+    let fixture = Fixture::new();
+    fixture.write(&[Global(true), OtherWallet(true)]);
+    let (_, _, event) = fixture.call_of(UnpauseSelf);
+
+    let result = fixture.try_unpause_self(2, Some(&fixture.wallet));
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(fixture.env.events().all(), std::vec![event]);
+    let client = fixture.client();
+    assert_eq!(client.unpause_nonce(&fixture.wallet), 2);
+    assert_eq!(client.unpause_nonce(&fixture.other_wallet), 0);
+    assert!(!fixture.paused());
+    assert!(client.is_paused(&fixture.other_wallet, &fixture.project_key_hash));
+}
+
+/// Each row: the calls before, the pause nonce the wallet expects, the error.
+#[test]
+fn test_unpause_self_is_refused_when_not_paused_or_on_another_pause_nonce() {
+    use PausableRegistryError::{PauseNonceChanged, WalletNotPaused};
+    let cases: &[(&str, &[Write], u64, PausableRegistryError)] = &[
+        ("nothing paused", &[], 0, WalletNotPaused),
+        (
+            "another wallet paused",
+            &[OtherWallet(true)],
+            1,
+            WalletNotPaused,
+        ),
+        (
+            "pause removed",
+            &[Global(true), Global(false)],
+            1,
+            WalletNotPaused,
+        ),
+        (
+            "already unpaused",
+            &[Global(true), UnpauseSelf],
+            1,
+            WalletNotPaused,
+        ),
+        (
+            "nonce behind",
+            &[Global(true), OtherWallet(true)],
+            1,
+            PauseNonceChanged,
+        ),
+        ("nonce ahead", &[Global(true)], 2, PauseNonceChanged),
+        (
+            "version pause alone",
+            &[Version(true)],
+            1,
+            PauseNonceChanged,
+        ),
+    ];
+
+    for (case, writes, expected_pause_nonce, error) in cases {
+        let fixture = Fixture::new();
+        fixture.write(writes);
+        let paused_before = fixture.paused();
+        let unpause_nonce_before = fixture.client().unpause_nonce(&fixture.wallet);
+
+        let result = fixture.try_unpause_self(*expected_pause_nonce, Some(&fixture.wallet));
+
+        assert_eq!(result, Err(Some(*error)), "{case}");
+        assert_eq!(fixture.paused(), paused_before, "{case}");
+        assert_eq!(
+            fixture.client().unpause_nonce(&fixture.wallet),
+            unpause_nonce_before,
+            "{case}"
+        );
+    }
+}
+
+/// The pauser account has its own calls for this: `unpause_global`,
+/// `unpause_project`, `unpause_wallet`.
+#[test]
+fn test_unpause_self_not_approved_by_the_wallet_is_refused() {
+    let fixture = Fixture::new();
+    fixture.write(&[Global(true)]);
+    let approvers = [
+        ("the pauser account", Some(fixture.pauser_account.clone())),
+        ("another wallet", Some(fixture.other_wallet.clone())),
+        ("nobody", None),
+    ];
+
+    for (case, approver) in approvers {
+        let result = fixture.try_unpause_self(1, approver.as_ref());
+
+        assert_eq!(result, Err(None), "{case}");
+        assert!(fixture.paused(), "{case}");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Storage lifetime
 // ---------------------------------------------------------------------------
 
 impl Fixture {
     /// Ledgers left for the registry instance and for each pause entry.
-    fn ttls(&self) -> (u32, [u32; 4]) {
+    fn ttls(&self) -> (u32, [u32; 5]) {
         let keys = [
             PauseKey::Global,
             PauseKey::Project(self.project_key_hash.clone()),
             PauseKey::Wallet(self.wallet.clone()),
             PauseKey::Version(self.wasm_hash.clone()),
+            PauseKey::UnpauseNonce(self.wallet.clone()),
         ];
         self.env.as_contract(&self.registry, || {
             let persistent = self.env.storage().persistent();
@@ -452,15 +615,16 @@ fn test_is_paused_extends_ttl_only_at_or_below_the_threshold() {
 
     for (ledgers_passed, expected) in cases {
         let fixture = Fixture::new();
+        fixture.write(&[Global(true), UnpauseSelf]);
         fixture.write(&SETTERS.map(|setter| setter(true)));
-        assert_eq!(fixture.ttls(), (EXTEND_TO, [EXTEND_TO; 4]));
+        assert_eq!(fixture.ttls(), (EXTEND_TO, [EXTEND_TO; 5]));
         fixture.pass_ledgers(ledgers_passed);
 
-        fixture.paused(0);
+        fixture.paused();
 
         assert_eq!(
             fixture.ttls(),
-            (expected, [expected; 4]),
+            (expected, [expected; 5]),
             "{ledgers_passed}"
         );
     }
@@ -475,7 +639,7 @@ fn test_pause_outlives_its_ttl() {
 
         fixture.pass_ledgers(EXTEND_TO + 1);
 
-        assert!(fixture.paused(0), "{:?}", setter(true));
+        assert!(fixture.paused(), "{:?}", setter(true));
     }
 }
 

@@ -19,11 +19,11 @@ use crate::{
     account::SmartAccount,
     config::ADMIN_COUNT_KEY,
     migration::MigrationData,
-    pause::load_unpause_nonce,
     tests::pause_test::{
         assert_outcome, migrated, register_wallet, LegacyWasm, MigrationPath, PauseScope, Setup,
         WALLET_PAUSED,
     },
+    tests::pause_test::{migrate, register_registry, upgrade_to_v4},
     tests::test_utils::{
         contract_invocation, delegate, protected_invocation, register_stellar_asset,
         signature_proofs, to_sc_val, AuthRequest, Credentials, Ed25519TestSigner,
@@ -156,10 +156,11 @@ struct WalletState {
 fn wallet_state(setup: &Setup) -> WalletState {
     let env = &setup.env;
     let wallet = SmartAccountClient::new(env, &setup.wallet);
-    let (admin_count, unpause_nonce) = env.as_contract(&setup.wallet, || {
-        let admin_count = env.storage().persistent().get(&ADMIN_COUNT_KEY).unwrap();
-        (admin_count, load_unpause_nonce(env))
+    let admin_count = env.as_contract(&setup.wallet, || {
+        env.storage().persistent().get(&ADMIN_COUNT_KEY).unwrap()
     });
+    let unpause_nonce =
+        PausableRegistryClient::new(env, &setup.registry).unpause_nonce(&setup.wallet);
     WalletState {
         signer_generation: wallet.get_signer_generation(),
         admin_count,
@@ -393,7 +394,7 @@ fn test_unpause_ends_the_pause_and_a_later_pause_covers_the_wallet_again() {
         )
         .unwrap();
 
-        // The stored value is the registry's pause nonce.
+        // The registry stores its pause nonce for the wallet.
         assert_eq!(wallet_state(&setup).unpause_nonce, expected_pause_nonce);
         let alone = use_wallet(&setup, &setup.owner, Cosignature::Missing);
         assert_outcome(alone, None, scope);
@@ -815,4 +816,81 @@ fn test_upgrade_to_v3_code_makes_a_blocked_signer_valid_again() {
 
     let by_owner = use_wallet(&setup, &setup.owner, Cosignature::Missing);
     assert_outcome(by_owner, None, "owner on version 3 code");
+}
+
+/// `unpause_self` asks for the wallet's authorization only. Version 3 code has no
+/// pause check, so its wallet ends a pause for itself with no co-signature, and
+/// the migration to version 4 does not bring the pause back.
+#[test]
+fn test_v3_wallet_that_called_unpause_self_is_not_paused_after_it_migrates() {
+    let setup = Setup::build(register_registry, |env, owner, _| {
+        LegacyWasm::V3.deploy(env, owner)
+    });
+    let env = &setup.env;
+    setup.pause(PauseScope::Global);
+    let registry = PausableRegistryClient::new(env, &setup.registry);
+    let project_key_hash = setup.config.project_key_hash.clone();
+    let expected_pause_nonce = pause_nonce(&setup);
+    let args = std::vec![
+        to_sc_val(env, setup.wallet.clone()),
+        to_sc_val(env, project_key_hash.clone()),
+        to_sc_val(env, expected_pause_nonce),
+    ];
+    let invocation = contract_invocation(&setup.registry, "unpause_self", args);
+
+    authorized(
+        &setup,
+        &setup.owner,
+        Cosignature::Missing,
+        invocation,
+        || registry.unpause_self(&setup.wallet, &project_key_hash, &expected_pause_nonce),
+    )
+    .unwrap();
+    upgrade_to_v4(env, &setup.wallet);
+    migrate(
+        env,
+        &setup.wallet,
+        MigrationData::V3ToV4(setup.config.clone()),
+    )
+    .unwrap();
+
+    let alone = use_wallet(&setup, &setup.owner, Cosignature::Missing);
+    assert_outcome(alone, None, "version 4 wallet under the global pause");
+    setup.pause(PauseScope::Global);
+    let after_later_pause = use_wallet(&setup, &setup.owner, Cosignature::Missing);
+    assert_outcome(after_later_pause, Some(WALLET_PAUSED), "later pause");
+}
+
+/// The wallet's auth check reads the registry, so the registry cannot be the
+/// contract that asks a version 4 wallet for its authorization at the root.
+#[test]
+fn test_unpause_self_called_directly_for_a_v4_wallet_is_refused_as_reentry() {
+    let setup = Setup::new();
+    let env = &setup.env;
+    setup.pause(PauseScope::Global);
+    let registry = PausableRegistryClient::new(env, &setup.registry);
+    let project_key_hash = setup.config.project_key_hash.clone();
+    let expected_pause_nonce = pause_nonce(&setup);
+    let args = std::vec![
+        to_sc_val(env, setup.wallet.clone()),
+        to_sc_val(env, project_key_hash.clone()),
+        to_sc_val(env, expected_pause_nonce),
+    ];
+    let invocation = contract_invocation(&setup.registry, "unpause_self", args);
+    let before = wallet_state(&setup);
+
+    let result = authorized(
+        &setup,
+        &setup.owner,
+        Cosignature::Attached,
+        invocation,
+        || registry.unpause_self(&setup.wallet, &project_key_hash, &expected_pause_nonce),
+    );
+
+    assert_outcome(
+        result,
+        Some("Contract re-entry is not allowed"),
+        "direct call",
+    );
+    assert_eq!(wallet_state(&setup), before);
 }
