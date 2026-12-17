@@ -1,0 +1,15 @@
+# Coverage check of the safety switch files:
+#   cargo tarpaulin --config tarpaulin-safety-switch.toml
+# Fails unless every line of the files below is covered.
+[safety_switch]
+workspace = true
+engine = "Llvm"
+# The registry tests deploy a real wallet Wasm and take longer than the default.
+timeout = "900s"
+include-files = [
+  "contracts/pausable-registry/src/lib.rs",
+  "contracts/smart-account-interfaces/src/pausable_registry.rs",
+  "contracts/smart-account/src/pause.rs",
+]
+fail-under = 100
+out = ["Stdout"]
