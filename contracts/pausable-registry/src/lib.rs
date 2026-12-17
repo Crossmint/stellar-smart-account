@@ -1,6 +1,6 @@
 #![no_std]
 
-use smart_account_interfaces::PausableRegistryInterface;
+use smart_account_interfaces::{PausableRegistryError, PausableRegistryInterface};
 use soroban_sdk::{
     contract, contractevent, contractimpl, contracttype, panic_with_error, Address, BytesN, Env,
     Executable, IntoVal, TryFromVal, Val,
@@ -24,6 +24,8 @@ pub enum PauseKey {
     Project(BytesN<32>),
     Wallet(Address),
     Version(BytesN<32>),
+    /// The pause nonce up to which pauses no longer cover this wallet.
+    UnpauseNonce(Address),
 }
 
 #[contractevent(topics = ["pause", "global"])]
@@ -51,6 +53,13 @@ pub struct WalletPauseSetEvent {
 pub struct VersionPauseSetEvent {
     pub wasm_hash: BytesN<32>,
     pub paused: bool,
+}
+
+#[contractevent(topics = ["unpause", "self"])]
+#[derive(Clone)]
+pub struct WalletUnpausedSelfEvent {
+    pub wallet: Address,
+    pub unpause_nonce: u64,
 }
 
 #[contract]
@@ -198,12 +207,11 @@ impl PausableRegistryInterface for PausableRegistry {
         Self::nonce_of_pause(env, &PauseKey::PauseNonce)
     }
 
-    fn is_paused(
-        env: &Env,
-        wallet: Address,
-        project_key_hash: BytesN<32>,
-        unpause_nonce: u64,
-    ) -> bool {
+    fn unpause_nonce(env: &Env, wallet: Address) -> u64 {
+        Self::nonce_of_pause(env, &PauseKey::UnpauseNonce(wallet))
+    }
+
+    fn is_paused(env: &Env, wallet: Address, project_key_hash: BytesN<32>) -> bool {
         Self::extend_instance_ttl(env);
         // Every entry is read on each call, so the footprint of a wallet operation
         // does not depend on the pause state.
@@ -215,8 +223,32 @@ impl PausableRegistryInterface for PausableRegistry {
             }
             _ => false,
         };
-        let wallet = Self::nonce_of_pause(env, &PauseKey::Wallet(wallet));
+        let wallet_pause = Self::nonce_of_pause(env, &PauseKey::Wallet(wallet.clone()));
+        let unpause_nonce = Self::nonce_of_pause(env, &PauseKey::UnpauseNonce(wallet));
 
-        version_paused || global.max(project).max(wallet) > unpause_nonce
+        version_paused || global.max(project).max(wallet_pause) > unpause_nonce
+    }
+
+    fn unpause_self(
+        env: &Env,
+        wallet: Address,
+        project_key_hash: BytesN<32>,
+        expected_pause_nonce: u64,
+    ) -> Result<(), PausableRegistryError> {
+        wallet.require_auth();
+        if !Self::is_paused(env, wallet.clone(), project_key_hash) {
+            return Err(PausableRegistryError::WalletNotPaused);
+        }
+        let pause_nonce = Self::nonce_of_pause(env, &PauseKey::PauseNonce);
+        if pause_nonce != expected_pause_nonce {
+            return Err(PausableRegistryError::PauseNonceChanged);
+        }
+        Self::write(env, &PauseKey::UnpauseNonce(wallet.clone()), &pause_nonce);
+        WalletUnpausedSelfEvent {
+            wallet,
+            unpause_nonce: pause_nonce,
+        }
+        .publish(env);
+        Ok(())
     }
 }

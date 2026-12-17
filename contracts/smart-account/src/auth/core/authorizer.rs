@@ -5,7 +5,7 @@ use crate::auth::signers::SignatureVerifier as _;
 use crate::config::{ADMIN_COUNT_KEY, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY};
 use crate::error::Error;
 use crate::events::PluginAuthFailedEvent;
-use crate::pause::{load_pause_config, load_unpause_nonce};
+use crate::pause::load_pause_config;
 use crate::stored_signer::{load_signer, signer_storage_key};
 use smart_account_interfaces::{PausableRegistryClient, SmartAccountPluginClient};
 use smart_account_interfaces::{SignerKey, SignerRole};
@@ -86,8 +86,7 @@ impl Authorizer {
         };
         let registry = PausableRegistryClient::new(env, &config.registry);
         let wallet = env.current_contract_address();
-        let unpause_nonce = load_unpause_nonce(env);
-        if !registry.is_paused(&wallet, &config.project_key_hash, &unpause_nonce) {
+        if !registry.is_paused(&wallet, &config.project_key_hash) {
             return Ok(());
         }
         // Read on every paused check, so a transfer of the registry to a new

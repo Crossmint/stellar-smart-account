@@ -51,8 +51,6 @@ pub enum SmartAccountError {
     WalletPaused = 120,
     PauseRegistryUnreachable = 121,
     PauseConfigMissing = 122,
-    WalletNotPaused = 123,
-    PauseNonceChanged = 124,
 
     MigrationVersionMismatch = 1101,
     MigrationSignerNotFound = 1102,
