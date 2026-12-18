@@ -1,3 +1,6 @@
+> This branch experiments with [listable signers in V4](examples/listable_signers/NOTES.md).
+> The storage and upgrade notes below describe V3.
+
 ## Storage Strategy
 
 To minimize per-call fees while keeping important state durable:

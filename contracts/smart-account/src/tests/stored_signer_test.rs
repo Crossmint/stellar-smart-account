@@ -48,13 +48,13 @@ fn test_add_signer_and_update_signer_store_tagged_entry() {
     client.add_signer(&added);
     assert_eq!(
         stored_entry(&env, &client.address, &key),
-        StoredSigner::V3(added)
+        StoredSigner::V4(added)
     );
 
     client.update_signer(&updated);
     assert_eq!(
         stored_entry(&env, &client.address, &key),
-        StoredSigner::V3(updated)
+        StoredSigner::V4(updated)
     );
 }
 
@@ -94,6 +94,7 @@ fn test_untagged_entry_authorizes_and_gets_tag_on_update() {
         let payload = BytesN::random(&env);
         let (key, proof) = test_signer.sign(&env, &payload);
         env.as_contract(&client.address, || {
+            crate::migration::set_contract_version(&env, 3);
             env.storage().persistent().set(
                 &key,
                 &UntaggedSigner::Ed25519(

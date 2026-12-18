@@ -8,6 +8,7 @@ pub mod error;
 pub mod events;
 pub mod migration;
 pub mod plugin;
+mod signer_index;
 pub mod stored_signer;
 pub mod utils;
 

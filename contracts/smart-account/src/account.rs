@@ -3,9 +3,9 @@ use crate::auth::permissions::PolicyCallback;
 use crate::auth::proof::SignatureProofs;
 use crate::auth::signers::SignatureVerifier;
 use crate::config::{
-    ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
-    INSTANCE_TTL_THRESHOLD, MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_PLUGINS,
-    PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY,
+    ADMIN_COUNT_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO, INSTANCE_TTL_THRESHOLD,
+    MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_PLUGINS, PERSISTENT_EXTEND_TO,
+    PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY,
 };
 use crate::error::Error;
 use crate::events::{
@@ -13,9 +13,10 @@ use crate::events::{
     SignerRevokedEvent, SignerUpdatedEvent, UpgradeCompletedEvent, UpgradeStartedEvent,
 };
 use crate::handle_nested_result_failure;
-use crate::migration::{run_migration, MigrationData};
+use crate::migration::{run_migration, set_contract_version, MigrationData};
 use crate::plugin::SmartAccountPluginClient;
-use crate::stored_signer::{load_signer, signer_to_stored_val};
+use crate::signer_index;
+use crate::stored_signer::{active_record, load_signer, signer_to_stored_val};
 use initializable::{only_not_initialized, Initializable};
 use smart_account_interfaces::SmartAccountError;
 pub use smart_account_interfaces::SmartAccountInterface;
@@ -126,6 +127,9 @@ impl SmartAccountInterface for SmartAccount {
             .store(&env, &ADMIN_COUNT_KEY, &0u32)
             .unwrap_or_else(|e| panic_with_error!(env, Error::from(e)));
 
+        set_contract_version(&env, CURRENT_CONTRACT_VERSION);
+        signer_index::save(&env, &Vec::new(&env)).unwrap_or_else(|e| panic_with_error!(env, e));
+
         // Register signers. Duplication will fail
         for signer in signers.iter() {
             SmartAccount::add_signer(&env, signer).unwrap_or_else(|e| panic_with_error!(env, e));
@@ -141,11 +145,6 @@ impl SmartAccountInterface for SmartAccount {
             SmartAccount::install_plugin(&env, plugin)
                 .unwrap_or_else(|e| panic_with_error!(env, e));
         }
-
-        // Set the contract version so future migrations know the starting point
-        env.storage()
-            .instance()
-            .set(&CONTRACT_VERSION_KEY, &CURRENT_CONTRACT_VERSION);
 
         // Initialize the contract
         SmartAccount::initialize(&env).unwrap_or_else(|e| panic_with_error!(env, e));
@@ -170,6 +169,18 @@ impl SmartAccountInterface for SmartAccount {
 
         let key = signer.clone().into();
         let storage = Storage::persistent();
+        if signer_index::enabled(env) {
+            let mut keys = signer_index::list(env)?;
+            if keys.contains(&key) {
+                return Err(SmartAccountError::StorageEntryAlreadyExists);
+            }
+            keys.push_back(key.clone());
+            signer_index::save(env, &keys)?;
+            // An explicit add replaces an omitted V3 record with the new configuration.
+            if storage.has(env, &key) && active_record(env, &key).is_none() {
+                env.storage().persistent().remove(&key);
+            }
+        }
         storage.store::<SignerKey, Val>(env, &key, &signer_to_stored_val(env, &signer))?;
         storage.extend_ttl(env, &key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_EXTEND_TO);
 
@@ -231,6 +242,14 @@ impl SmartAccountInterface for SmartAccount {
             return Err(SmartAccountError::CannotRevokeAdminSigner);
         }
 
+        if signer_index::enabled(env) {
+            let mut keys = signer_index::list(env)?;
+            let position = keys
+                .first_index_of(&signer_key)
+                .ok_or(SmartAccountError::StorageEntryNotFound)?;
+            keys.remove_unchecked(position);
+            signer_index::save(env, &keys)?;
+        }
         storage.delete::<SignerKey>(env, &signer_key)?;
         // Deactivate policies if this is a Standard signer
         if let SignerRole::Standard(policies, _) = signer_to_revoke.role() {
@@ -245,7 +264,11 @@ impl SmartAccountInterface for SmartAccount {
     }
 
     fn has_signer(env: &Env, signer_key: SignerKey) -> Result<bool, SmartAccountError> {
-        Ok(Storage::persistent().has::<SignerKey>(env, &signer_key))
+        Ok(active_record(env, &signer_key).is_some())
+    }
+
+    fn list_signer_keys(env: &Env) -> Result<Vec<SignerKey>, SmartAccountError> {
+        signer_index::list(env)
     }
 
     fn install_plugin(env: &Env, plugin: Address) -> Result<(), SmartAccountError> {

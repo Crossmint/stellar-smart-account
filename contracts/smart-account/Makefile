@@ -1,5 +1,11 @@
 default: build
 
+STELLAR ?= stellar
+.PHONY: prototype
+prototype:
+	$(STELLAR) contract build --package smart-account
+	cargo run --profile test --example listable_signers
+
 all: test
 
 test: build

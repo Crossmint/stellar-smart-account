@@ -1,19 +1,20 @@
 #![allow(clippy::enum_variant_names)]
 
+use crate::signer_index;
 use smart_account_interfaces::{
     AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigSigner,
     Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole, SmartAccountError, SpendingLimit,
     TokenTransferPolicy, WebauthnSigner,
 };
 use soroban_sdk::{
-    contracttype, symbol_short, Address, BytesN, Env, FromVal, IntoVal, Symbol, TryFromVal, Val,
-    Vec,
+    contracttype, symbol_short, Address, BytesN, Env, IntoVal, Symbol, TryFromVal, Val, Vec,
 };
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoredSigner {
     V3(Signer),
+    V4(Signer),
 }
 
 #[contracttype]
@@ -54,20 +55,34 @@ pub enum UntaggedSigner {
     MlDsa87(MlDsa87Signer, UntaggedSignerRole),
 }
 
-pub fn has_version_tag(env: &Env, stored: &Val) -> bool {
+fn version_tag(env: &Env, stored: &Val) -> Option<Symbol> {
     Vec::<Val>::try_from_val(env, stored)
         .ok()
         .and_then(|parts| parts.first())
         .and_then(|tag| Symbol::try_from_val(env, &tag).ok())
-        == Some(symbol_short!("V3"))
+}
+
+pub fn has_version_tag(env: &Env, stored: &Val) -> bool {
+    matches!(version_tag(env, stored), Some(tag) if tag == symbol_short!("V3") || tag == symbol_short!("V4"))
+}
+
+// A V3 standard signer omitted from the import can still exist in persistent
+// storage. Only an explicit import or a fresh add grants it V4 membership.
+pub fn active_record(env: &Env, key: &SignerKey) -> Option<Val> {
+    let stored = env.storage().persistent().get::<_, Val>(key)?;
+    let indexed = version_tag(env, &stored) == Some(symbol_short!("V4"));
+    (indexed == signer_index::enabled(env)).then_some(stored)
 }
 
 pub fn load_signer(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAccountError> {
-    let Some(stored) = env.storage().persistent().get::<_, Val>(key) else {
+    let Some(stored) = active_record(env, key) else {
         return Ok(None);
     };
+    // The host traps on an unknown enum symbol, even with try_from_val.
     if has_version_tag(env, &stored) {
-        let StoredSigner::V3(signer) = StoredSigner::from_val(env, &stored);
+        let (StoredSigner::V3(signer) | StoredSigner::V4(signer)) =
+            StoredSigner::try_from_val(env, &stored)
+                .map_err(|_| SmartAccountError::MigrationSignerTypeMismatch)?;
         return Ok(Some(signer));
     }
     let untagged = UntaggedSigner::try_from_val(env, &stored)
@@ -76,7 +91,11 @@ pub fn load_signer(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAc
 }
 
 pub fn signer_to_stored_val(env: &Env, signer: &Signer) -> Val {
-    StoredSigner::V3(signer.clone()).into_val(env)
+    if signer_index::enabled(env) {
+        StoredSigner::V4(signer.clone()).into_val(env)
+    } else {
+        StoredSigner::V3(signer.clone()).into_val(env)
+    }
 }
 
 fn convert_signer(env: &Env, signer: UntaggedSigner) -> Result<Signer, SmartAccountError> {
