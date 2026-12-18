@@ -10,11 +10,13 @@ use crate::stored_signer::{
     UntaggedTokenTransferPolicy,
 };
 use crate::tests::test_utils::{
-    register_stellar_asset, setup, Ed25519TestSigner, TestSignerTrait as _,
+    register_stellar_asset, setup, Ed25519TestSigner, MlDsa65TestSigner, MlDsa87TestSigner,
+    TestSignerTrait as _,
 };
 use smart_account_interfaces::{
-    AllowedRecipients, Ed25519Signer, Signer, SignerKey, SignerPolicy, SignerRole, SpendingLimit,
-    TokenTransferPolicy,
+    AllowedRecipients, Ed25519Signer, MlDsa65PublicKey, MlDsa65Signer, MultisigMember,
+    MultisigSigner, NewMultisigMember, NewMultisigSigner, NewSigner, Signer, SignerKey,
+    SignerPolicy, SignerRole, SpendingLimit, TokenTransferPolicy,
 };
 
 fn register_account(env: &Env) -> Address {
@@ -31,31 +33,97 @@ fn stored_entry(env: &Env, contract_id: &Address, key: &SignerKey) -> StoredSign
 }
 
 #[test]
-fn test_add_signer_and_update_signer_store_tagged_entry() {
+fn test_signer_is_stored_as_v4_only_when_it_holds_an_ml_dsa_key() {
     let env = setup();
     env.mock_all_auths();
     let client = SmartAccountClient::new(&env, &register_account(&env));
-    let key = SignerKey::Ed25519(Ed25519TestSigner::generate(SignerRole::Admin).public_key(&env));
-    let with_role = |role| {
-        let SignerKey::Ed25519(public_key) = key.clone() else {
-            unreachable!()
-        };
-        Signer::Ed25519(Ed25519Signer::new(public_key), role)
-    };
-    let added = with_role(SignerRole::Standard(None, 0));
-    let updated = with_role(SignerRole::Admin);
-
-    client.add_signer(&added);
-    assert_eq!(
-        stored_entry(&env, &client.address, &key),
-        StoredSigner::V4(added)
+    let role = || SignerRole::Standard(None, 0);
+    let ed25519 = Ed25519TestSigner::generate(role());
+    let ml_dsa65 = MlDsa65TestSigner::generate(role());
+    let ml_dsa87 = MlDsa87TestSigner::generate(role());
+    let member = Ed25519Signer::new(Ed25519TestSigner::generate(role()).public_key(&env));
+    let member65 = MlDsa65TestSigner::generate(role());
+    let (without_id, with_id) = (BytesN::random(&env), BytesN::random(&env));
+    let without_ml_dsa = NewSigner::Multisig(
+        NewMultisigSigner::new(
+            without_id.clone(),
+            vec![&env, NewMultisigMember::Ed25519(member.clone())],
+            1,
+        ),
+        role(),
     );
+    let cases = [
+        (
+            "ed25519",
+            ed25519.new_signer(&env),
+            SignerKey::Ed25519(ed25519.public_key(&env)),
+            StoredSigner::V3(ed25519.new_signer(&env)),
+        ),
+        (
+            "multisig without ml-dsa",
+            without_ml_dsa.clone(),
+            SignerKey::Multisig(without_id),
+            StoredSigner::V3(without_ml_dsa),
+        ),
+        (
+            "ml-dsa-65",
+            ml_dsa65.new_signer(&env),
+            SignerKey::MlDsa65(ml_dsa65.public_key_hash(&env)),
+            StoredSigner::V4(ml_dsa65.into_signer(&env)),
+        ),
+        (
+            "ml-dsa-87",
+            ml_dsa87.new_signer(&env),
+            SignerKey::MlDsa87(ml_dsa87.public_key_hash(&env)),
+            StoredSigner::V4(ml_dsa87.into_signer(&env)),
+        ),
+        (
+            "multisig with ml-dsa",
+            NewSigner::Multisig(
+                NewMultisigSigner::new(
+                    with_id.clone(),
+                    vec![
+                        &env,
+                        NewMultisigMember::Ed25519(member.clone()),
+                        NewMultisigMember::MlDsa65(MlDsa65PublicKey::new(
+                            member65.public_key(&env),
+                        )),
+                    ],
+                    1,
+                ),
+                role(),
+            ),
+            SignerKey::Multisig(with_id.clone()),
+            StoredSigner::V4(Signer::Multisig(
+                MultisigSigner::new(
+                    with_id.clone(),
+                    vec![
+                        &env,
+                        MultisigMember::Ed25519(member),
+                        MultisigMember::MlDsa65(MlDsa65Signer::new(member65.public_key_hash(&env))),
+                    ],
+                    1,
+                ),
+                role(),
+            )),
+        ),
+    ];
 
-    client.update_signer(&updated);
-    assert_eq!(
-        stored_entry(&env, &client.address, &key),
-        StoredSigner::V4(updated)
-    );
+    for (name, new_signer, key, expected) in cases {
+        client.add_signer(&new_signer);
+        assert_eq!(
+            stored_entry(&env, &client.address, &key),
+            expected,
+            "{name}"
+        );
+
+        client.update_signer(&new_signer);
+        assert_eq!(
+            stored_entry(&env, &client.address, &key),
+            expected,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -121,10 +189,10 @@ fn test_untagged_entry_authorizes_and_gets_tag_on_update() {
         assert_eq!(client.get_signer(&key), signer, "{name}");
 
         env.mock_all_auths();
-        client.update_signer(&signer);
+        client.update_signer(&test_signer.new_signer(&env));
         assert_eq!(
             stored_entry(&env, &client.address, &key),
-            StoredSigner::V4(signer),
+            StoredSigner::V3(test_signer.new_signer(&env)),
             "{name}"
         );
     }

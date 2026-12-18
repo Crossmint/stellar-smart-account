@@ -7,7 +7,7 @@ use crate::auth::permissions::AuthorizationCheck;
 use crate::auth::proof::SignatureProofs;
 use crate::error::Error;
 use crate::tests::test_utils::{
-    register_stellar_asset, setup, Ed25519TestSigner, TestSignerTrait as _,
+    as_new_signer, register_stellar_asset, setup, Ed25519TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
     AllowedRecipients, SignerKey, SignerPolicy, SignerRole, SmartAccountInterface as _,
@@ -921,7 +921,7 @@ fn test_updating_allowed_recipients_preserves_spending_tracker() {
     };
 
     env.as_contract(&contract_id, || {
-        SmartAccount::update_signer(&env, new_signer).unwrap();
+        SmartAccount::update_signer(&env, as_new_signer(&env, &new_signer)).unwrap();
     });
 
     // Verify tracker is PRESERVED (still 600, not reset to 0)

@@ -5,8 +5,8 @@ use crate::{
     auth::proof::{SignatureProofs, SignerProof},
     error::Error,
     tests::test_utils::{
-        get_token_auth_context, get_update_signer_auth_context, setup, Ed25519TestSigner,
-        TestSignerTrait as _,
+        as_new_signer, get_token_auth_context, get_update_signer_auth_context, setup,
+        Ed25519TestSigner, TestSignerTrait as _,
     },
 };
 use smart_account_interfaces::{
@@ -368,7 +368,7 @@ fn test_add_and_revoke_multisig_signer() {
     let key = SignerKey::Multisig(id);
 
     env.as_contract(&cid, || {
-        SmartAccount::add_signer(&env, signer).unwrap();
+        SmartAccount::add_signer(&env, as_new_signer(&env, &signer)).unwrap();
         assert!(SmartAccount::has_signer(&env, key.clone()).unwrap());
         SmartAccount::revoke_signer(&env, key.clone()).unwrap();
         assert!(!SmartAccount::has_signer(&env, key.clone()).unwrap());

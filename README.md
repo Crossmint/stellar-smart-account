@@ -90,7 +90,7 @@ cargo test
 
 ### Signer Types
 
-| Type | Public data | `SignerKey` |
+| Type | Stored public data | `SignerKey` |
 |------|-------------|-------------|
 | **Ed25519** | 32-byte public key | The public key |
 | **Secp256r1** | 65-byte uncompressed public key | The public key |
@@ -99,7 +99,7 @@ cargo test
 | **ML-DSA-87** (post-quantum) | SHA-256 of the 2592-byte public key | SHA-256 of the public key |
 | **Multisig** | Members (any type above) and a threshold | The multisig ID |
 
-An ML-DSA signer signs the 32-byte authorization payload with pure ML-DSA (FIPS 204) and an empty context. The account stores only the SHA-256 hash of the public key, and each proof carries the public key with the signature. Verification uses the `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions, which need protocol 30 or later. ML-DSA-65 (security category 3) costs less to verify and adds less to each transaction, and ML-DSA-87 (category 5) gives a larger security margin. To require a classic signature and a post-quantum signature together, put both keys in a multisig with a threshold of 2. See [`contracts/smart-account/README.md`](contracts/smart-account/README.md#ml-dsa-signers) for details.
+An ML-DSA signer signs the 32-byte authorization payload with pure ML-DSA (FIPS 204) and an empty context. Registration takes the full public key, checks it, and stores only its SHA-256 hash. Each proof carries the public key with the signature. Verification uses the `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions, which need protocol 30 or later. ML-DSA-65 (security category 3) costs less to verify and adds less to each transaction, and ML-DSA-87 (category 5) gives a larger security margin. To require a classic signature and a post-quantum signature together, put both keys in a multisig with a threshold of 2. See [`contracts/smart-account/README.md`](contracts/smart-account/README.md#ml-dsa-signers) for details.
 
 ### Signer Roles
 
@@ -180,7 +180,7 @@ For optimal performance and cost on Soroban, this project uses storage types del
 - Temporary storage: short TTL and cheaper rent; not used here for critical state
 
 Applied to the Smart Account:
-- Signers (SignerKey -> StoredSigner::V4(Signer)): Persistent
+- Signers (SignerKey -> StoredSigner): Persistent
 - Admin count (ADMIN_COUNT_KEY): Persistent
 - Plugins registry (PLUGINS_KEY): Instance (invoked on every __check_auth)
 - Migration flag (MIGRATING): Instance

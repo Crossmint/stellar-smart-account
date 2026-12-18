@@ -15,12 +15,12 @@ use soroban_sdk::Env;
 
 use crate::auth::proof::SignerProof;
 use smart_account_interfaces::SignerRole;
-use smart_account_interfaces::{Ed25519Signer, Signer, SignerKey};
+use smart_account_interfaces::{Ed25519Signer, NewSigner, Signer, SignerKey};
 
 use soroban_sdk::auth::ContractContext;
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::Address;
-use soroban_sdk::IntoVal;
+use soroban_sdk::{FromVal, IntoVal, Val};
 
 pub fn setup() -> Env {
     Env::default()
@@ -48,10 +48,18 @@ pub fn get_update_signer_auth_context(e: &Env, contract_id: &Address, signer: Si
     })
 }
 
+pub fn as_new_signer(env: &Env, signer: &Signer) -> NewSigner {
+    let encoded: Val = signer.into_val(env);
+    NewSigner::from_val(env, &encoded)
+}
+
 pub trait TestSignerTrait {
     fn generate(role: SignerRole) -> Self;
     #[allow(clippy::wrong_self_convention)]
     fn into_signer(&self, env: &Env) -> Signer;
+    fn new_signer(&self, env: &Env) -> NewSigner {
+        as_new_signer(env, &self.into_signer(env))
+    }
     fn sign(&self, env: &Env, payload: &BytesN<32>) -> (SignerKey, SignerProof);
 }
 
@@ -308,7 +316,7 @@ impl TestSignerTrait for WebauthnTestSigner {
 
 use crate::auth::proof::{MlDsa65Proof, MlDsa87Proof};
 use ml_dsa::{signature::Signer as _, MlDsa65, MlDsa87, Seed, SigningKey as MlDsaSigningKey};
-use smart_account_interfaces::{MlDsa65Signer, MlDsa87Signer};
+use smart_account_interfaces::{MlDsa65PublicKey, MlDsa65Signer, MlDsa87PublicKey, MlDsa87Signer};
 
 static ML_DSA65_SEED_COUNTER: AtomicU32 = AtomicU32::new(1);
 
@@ -339,6 +347,10 @@ impl TestSignerTrait for MlDsa65TestSigner {
             MlDsa65Signer::new(self.public_key_hash(env)),
             self.1.clone(),
         )
+    }
+
+    fn new_signer(&self, env: &Env) -> NewSigner {
+        NewSigner::MlDsa65(MlDsa65PublicKey::new(self.public_key(env)), self.1.clone())
     }
 
     fn sign(&self, env: &Env, payload: &BytesN<32>) -> (SignerKey, SignerProof) {
@@ -380,6 +392,10 @@ impl TestSignerTrait for MlDsa87TestSigner {
             MlDsa87Signer::new(self.public_key_hash(env)),
             self.1.clone(),
         )
+    }
+
+    fn new_signer(&self, env: &Env) -> NewSigner {
+        NewSigner::MlDsa87(MlDsa87PublicKey::new(self.public_key(env)), self.1.clone())
     }
 
     fn sign(&self, env: &Env, payload: &BytesN<32>) -> (SignerKey, SignerProof) {

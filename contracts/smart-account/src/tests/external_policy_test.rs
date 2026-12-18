@@ -12,7 +12,8 @@ use crate::account::{SmartAccount, SmartAccountClient};
 use crate::auth::proof::SignatureProofs;
 use crate::error::Error;
 use crate::tests::test_utils::{
-    get_token_auth_context, register_stellar_asset, setup, Ed25519TestSigner, TestSignerTrait as _,
+    as_new_signer, get_token_auth_context, register_stellar_asset, setup, Ed25519TestSigner,
+    TestSignerTrait as _,
 };
 use smart_account_interfaces::{
     AllowedRecipients, Ed25519Signer, ExternalPolicy, PolicyError, Signer, SignerKey, SignerPolicy,
@@ -505,7 +506,9 @@ fn rejecting_on_add_fails_signer_registration() {
     let contract_id = env.register(SmartAccount, (vec![&env, admin], Vec::<Address>::new(&env)));
 
     env.mock_all_auths();
-    let result = env.as_contract(&contract_id, || SmartAccount::add_signer(&env, standard));
+    let result = env.as_contract(&contract_id, || {
+        SmartAccount::add_signer(&env, as_new_signer(&env, &standard))
+    });
 
     assert_eq!(result, Err(Error::PolicyClientInitializationError));
     assert_eq!(callback_failed_event_count(&env, &mock_id), 0);
@@ -526,7 +529,9 @@ fn panicking_on_add_fails_signer_registration() {
     let contract_id = env.register(SmartAccount, (vec![&env, admin], Vec::<Address>::new(&env)));
 
     env.mock_all_auths();
-    let result = env.as_contract(&contract_id, || SmartAccount::add_signer(&env, standard));
+    let result = env.as_contract(&contract_id, || {
+        SmartAccount::add_signer(&env, as_new_signer(&env, &standard))
+    });
 
     assert_eq!(result, Err(Error::PolicyClientInitializationError));
     assert_eq!(callback_failed_event_count(&env, &mock_id), 0);
@@ -1032,7 +1037,7 @@ fn update_to_different_policy_address_fires_revoke_then_add() {
 
     env.mock_all_auths();
     env.as_contract(&contract_id, || {
-        SmartAccount::update_signer(&env, standard_v2).unwrap();
+        SmartAccount::update_signer(&env, as_new_signer(&env, &standard_v2)).unwrap();
     });
 
     let a = MockPolicyClient::new(&env, &mock_a);
@@ -1065,7 +1070,7 @@ fn update_to_identical_permission_is_a_noop_for_external() {
 
     env.mock_all_auths();
     env.as_contract(&contract_id, || {
-        SmartAccount::update_signer(&env, standard).unwrap();
+        SmartAccount::update_signer(&env, as_new_signer(&env, &standard)).unwrap();
     });
 
     let mock = MockPolicyClient::new(&env, &mock_id);

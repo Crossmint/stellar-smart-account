@@ -8,15 +8,7 @@ impl SignatureVerifier for MlDsa65Signer {
     fn verify(&self, env: &Env, payload: &Hash<32>, proof: &SignerProof) -> Result<(), Error> {
         match proof {
             SignerProof::MlDsa65(proof) => {
-                if env
-                    .crypto()
-                    .sha256(&proof.public_key.clone().into())
-                    .to_bytes()
-                    != self.public_key_hash
-                {
-                    return Err(Error::InvalidPublicKey);
-                }
-                ml_dsa::validate_public_key(&proof.public_key.to_array())?;
+                ml_dsa::check_public_key(env, &proof.public_key, &self.public_key_hash)?;
                 env.crypto().ml_dsa_65_verify(
                     &proof.public_key,
                     &Bytes::from(payload.to_bytes()),
