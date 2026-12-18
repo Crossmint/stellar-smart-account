@@ -1,4 +1,5 @@
-use soroban_sdk::{contracttype, panic_with_error, Env};
+use smart_account_interfaces::SignerKey;
+use soroban_sdk::{contracttype, panic_with_error, Env, Vec};
 
 use crate::config::{CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION};
 use crate::error::Error;
@@ -18,6 +19,7 @@ use v1_to_v2::{migrate_v1_to_v2, V1ToV2MigrationData};
 pub enum MigrationData {
     V1ToV2(V1ToV2MigrationData),
     V2ToV3,
+    V3ToV4(Vec<SignerKey>),
     /// Completes an upgrade that keeps the stored version. Changes no data.
     None,
 }
@@ -42,19 +44,21 @@ pub fn set_contract_version(env: &Env, version: u32) {
 ///
 /// Reads the current stored version (defaulting to 1 for legacy contracts),
 /// validates the migration data matches the expected upgrade path, runs the
-/// migration, and bumps the version to `CURRENT_CONTRACT_VERSION`.
+/// migration, and records the version reached by that migration.
 pub fn run_migration(env: &Env, data: &MigrationData) {
     let version = get_contract_version(env);
 
     let result = match (version, data) {
-        (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
-        (2, MigrationData::V2ToV3) => Ok(()),
-        (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
+        // Earlier migrations have no complete key list and must not enable V4.
+        (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data).map(|_| 3),
+        (2, MigrationData::V2ToV3) => Ok(3),
+        (3, MigrationData::V3ToV4(keys)) => crate::signer_index::import_v3(env, keys).map(|_| 4),
+        (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(version),
         _ => panic_with_error!(env, Error::MigrationVersionMismatch),
     };
 
     match result {
-        Ok(()) => set_contract_version(env, CURRENT_CONTRACT_VERSION),
+        Ok(next) => set_contract_version(env, next),
         Err(e) => panic_with_error!(env, e),
     }
 }

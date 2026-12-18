@@ -1358,7 +1358,7 @@ fn upgrade_and_migrate_natively(env: &Env, contract_id: &Address, data: Migratio
 }
 
 #[test]
-fn test_new_account_starts_at_version_3() {
+fn test_new_account_starts_at_version_4() {
     let env = Env::default();
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let contract_id = env.register(
@@ -1371,7 +1371,7 @@ fn test_new_account_starts_at_version_3() {
 
     let version = env.as_contract(&contract_id, || get_contract_version(&env));
 
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[test]
