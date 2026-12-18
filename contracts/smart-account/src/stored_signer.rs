@@ -2,9 +2,8 @@
 
 use smart_account_interfaces::{
     AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65PublicKey, MlDsa87PublicKey,
-    MultisigMember, NewMultisigMember, NewMultisigSigner, NewSigner, Secp256r1Signer, Signer,
-    SignerKey, SignerPolicy, SignerRole, SmartAccountError, SpendingLimit, TokenTransferPolicy,
-    WebauthnSigner,
+    NewMultisigSigner, NewSigner, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole,
+    SmartAccountError, SpendingLimit, TokenTransferPolicy, WebauthnSigner,
 };
 use soroban_sdk::{
     contracttype, symbol_short, Address, BytesN, Env, FromVal, IntoVal, Symbol, TryFromVal, Val,
@@ -80,35 +79,7 @@ pub fn load_signer(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAc
 }
 
 pub fn signer_to_stored_val(env: &Env, signer: &Signer) -> Val {
-    match without_ml_dsa(env, signer) {
-        Some(signer) => StoredSigner::V3(signer),
-        None => StoredSigner::V4(signer.clone()),
-    }
-    .into_val(env)
-}
-
-fn without_ml_dsa(env: &Env, signer: &Signer) -> Option<NewSigner> {
-    Some(match signer.clone() {
-        Signer::Ed25519(signer, role) => NewSigner::Ed25519(signer, role),
-        Signer::Secp256r1(signer, role) => NewSigner::Secp256r1(signer, role),
-        Signer::Webauthn(signer, role) => NewSigner::Webauthn(signer, role),
-        Signer::Multisig(signer, role) => {
-            let mut members = Vec::new(env);
-            for member in signer.members.iter() {
-                members.push_back(match member {
-                    MultisigMember::Ed25519(member) => NewMultisigMember::Ed25519(member),
-                    MultisigMember::Secp256r1(member) => NewMultisigMember::Secp256r1(member),
-                    MultisigMember::Webauthn(member) => NewMultisigMember::Webauthn(member),
-                    MultisigMember::MlDsa65(_) | MultisigMember::MlDsa87(_) => return None,
-                });
-            }
-            NewSigner::Multisig(
-                NewMultisigSigner::new(signer.id, members, signer.threshold),
-                role,
-            )
-        }
-        Signer::MlDsa65(..) | Signer::MlDsa87(..) => return None,
-    })
+    StoredSigner::V4(signer.clone()).into_val(env)
 }
 
 fn convert_signer(env: &Env, signer: UntaggedSigner) -> Result<Signer, SmartAccountError> {

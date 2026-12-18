@@ -2,7 +2,7 @@
 
 To minimize per-call fees while keeping important state durable:
 - Plugins registry (PLUGINS_KEY): Instance storage. It is read on every call inside __check_auth, so bundling it with the contract entry avoids extra reads.
-- Signers (SignerKey -> StoredSigner): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. A signer without an ML-DSA key is stored with the `V3` tag, in the v3.0.0 layout, so v3.0.0 can still read it after a rollback. A signer with an ML-DSA key, top-level or multisig member, is stored with the `V4` tag, which holds the SHA-256 of each ML-DSA key. A `V3` entry that v3.0.0 wrote holds the full ML-DSA public key. An entry without a tag was written by an older version. Each read decodes the entry with its layout and converts it to the current `Signer`: an ML-DSA key becomes its SHA-256. A read does not write: the entry gets its new tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept all three layouts.
+- Signers (SignerKey -> StoredSigner): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. Each write stores the signer with the `V4` tag, which holds the SHA-256 of each ML-DSA key. An entry with the `V3` tag was written by v3.0.0, which stored the full ML-DSA public key. An entry without a tag was written by an older version. Each read decodes the entry with its layout and converts it to the current `Signer`: an ML-DSA key becomes its SHA-256. A read does not write: the entry gets its new tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept all three layouts.
 - Admin count (ADMIN_COUNT_KEY): Persistent storage.
 - Migration flag (MIGRATING): Instance storage.
 
@@ -702,7 +702,7 @@ sequenceDiagram
 5. **Rollback Capability**: An Admin can call `upgrade()` with a previous WASM hash, with these limits:
    - `upgrade()` fails with `MigrationAlreadyPending` while a migration is pending. Complete the pending migration with `migrate()` first.
    - ML-DSA signers cannot authenticate under a WASM that predates them. A multisig with an ML-DSA member can authenticate there only with members stored before its first ML-DSA member.
-   - v3.0.0 cannot read a `V4` entry: a signer with an ML-DSA key that was added or updated after the upgrade. Such a signer cannot authorize under v3.0.0. Signers without ML-DSA keys are stored in the v3.0.0 layout and keep working.
+   - A rollback from version 4 to v3.0.0 is not supported. v3.0.0 cannot read a `V4` entry, so a signer that version 4 added or updated cannot authorize there.
    - Under a WASM that knows only `ExternalValidatorPolicy` (v2.0.0), Standard signers with an `ExternalPolicy` entry cannot be revoked or updated. They fail authorization whenever that entry is evaluated.
    - A rollback to a WASM that has the pending-migration guard but does not accept the stored version in `migrate()` is permanent. This includes every rollback from version 4 to v3.0.0: v3.0.0 completes a migration only at stored version 3, so each later `upgrade()` fails with `MigrationAlreadyPending`.
    - A rollback to a WASM without that guard (such as v2.0.0) is recoverable only while the account keeps at least one Admin that can still authenticate under that WASM.

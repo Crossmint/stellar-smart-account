@@ -29,8 +29,7 @@ use crate::stored_signer::{
 };
 use crate::tests::test_utils::{
     as_new_signer, get_token_auth_context, register_stellar_asset, Ed25519TestSigner,
-    MlDsa65TestSigner, MlDsa87TestSigner, Secp256r1TestSigner, TestSignerTrait as _,
-    WebauthnTestSigner,
+    MlDsa65TestSigner, MlDsa87TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
     AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65PublicKey, MlDsa65Signer,
@@ -2351,85 +2350,4 @@ fn test_v3_ml_dsa_entries_authorize_update_and_revoke_after_upgrade() {
         assert_eq!(client.try_revoke_signer(&key), Ok(Ok(())));
         assert!(!client.has_signer(&key));
     }
-}
-
-#[test]
-fn test_v3_reads_signers_without_ml_dsa_that_this_version_stored() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let role = || SignerRole::Standard(None, 0);
-    let admin = Ed25519TestSigner::generate(SignerRole::Admin);
-    let secp256r1 = Secp256r1TestSigner::generate(role());
-    let webauthn = WebauthnTestSigner::generate(role());
-    let member = Ed25519TestSigner::generate(role());
-    let multisig = NewSigner::Multisig(
-        NewMultisigSigner::new(
-            BytesN::random(&env),
-            vec![
-                &env,
-                NewMultisigMember::Ed25519(Ed25519Signer::new(member.public_key(&env))),
-                NewMultisigMember::Secp256r1(Secp256r1Signer::new(secp256r1.public_key(&env))),
-            ],
-            2,
-        ),
-        role(),
-    );
-    let client = SmartAccountClient::new(
-        &env,
-        &env.register(
-            SmartAccount,
-            (
-                vec![&env, admin.new_signer(&env)],
-                Vec::<Address>::new(&env),
-            ),
-        ),
-    );
-    let v3_id = env.register(
-        v3::WASM,
-        (
-            vec![
-                &env,
-                Ed25519TestSigner::generate(SignerRole::Admin).into_signer(&env),
-            ],
-            Vec::<Address>::new(&env),
-        ),
-    );
-    client.update_signer(&admin.new_signer(&env));
-    let cases = [
-        admin.new_signer(&env),
-        secp256r1.new_signer(&env),
-        webauthn.new_signer(&env),
-        multisig,
-    ];
-
-    for new_signer in cases {
-        if new_signer != admin.new_signer(&env) {
-            client.add_signer(&new_signer);
-        }
-        let key = SignerKey::from(client.get_signer(&SignerKey::from(new_signer.to_signer(&env))));
-        let stored: Val = env.as_contract(&client.address, || {
-            env.storage().persistent().get(&key).unwrap()
-        });
-        env.as_contract(&v3_id, || {
-            env.storage().persistent().set(&key, &stored);
-        });
-
-        let read: NewSigner = env.invoke_contract(
-            &v3_id,
-            &Symbol::new(&env, "get_signer"),
-            vec![&env, key.into_val(&env)],
-        );
-        assert_eq!(read, new_signer);
-    }
-    let payload = BytesN::random(&env);
-    let (key, proof) = admin.sign(&env, &payload);
-    assert_eq!(
-        env.try_invoke_contract_check_auth::<Error>(
-            &v3_id,
-            &payload,
-            SignatureProofs(map![&env, (key, proof)]).into_val(&env),
-            &vec![&env, get_token_auth_context(&env)],
-        ),
-        Ok(())
-    );
 }
