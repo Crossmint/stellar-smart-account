@@ -368,12 +368,12 @@ fn test_multisig_above_member_or_public_key_size_bound_rejected() {
     };
     let ml_dsa65 = |env: &Env| {
         MultisigMember::MlDsa65(MlDsa65Signer::new(
-            MlDsa65TestSigner::generate(SignerRole::Admin).public_key(env),
+            MlDsa65TestSigner::generate(SignerRole::Admin).public_key_hash(env),
         ))
     };
     let ml_dsa87 = |env: &Env| {
         MultisigMember::MlDsa87(MlDsa87Signer::new(
-            MlDsa87TestSigner::generate(SignerRole::Admin).public_key(env),
+            MlDsa87TestSigner::generate(SignerRole::Admin).public_key_hash(env),
         ))
     };
     type Member = fn(&Env) -> MultisigMember;
@@ -521,7 +521,7 @@ fn test_multisig_key_bytes_above_bound_rejected() {
     let mut ml_dsa87_at_bound = Vec::new(&env);
     for _ in 0..MAX_MULTISIG_KEY_BYTES / 2592 {
         ml_dsa87_at_bound.push_back(MultisigMember::MlDsa87(MlDsa87Signer::new(
-            MlDsa87TestSigner::generate(SignerRole::Admin).public_key(&env),
+            MlDsa87TestSigner::generate(SignerRole::Admin).public_key_hash(&env),
         )));
     }
     let with = |member: MultisigMember| {

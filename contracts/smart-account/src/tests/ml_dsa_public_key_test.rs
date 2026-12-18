@@ -1,15 +1,18 @@
 extern crate std;
 
-use soroban_sdk::{testutils::BytesN as _, vec, Address, BytesN, Env, Vec};
+use sha2::{Digest as _, Sha256};
+use soroban_sdk::{map, testutils::BytesN as _, vec, Address, BytesN, Env, IntoVal, Vec};
 
 use crate::{
-    account::{SmartAccount, SmartAccountClient},
-    tests::test_utils::{setup, Ed25519TestSigner, TestSignerTrait as _},
+    account::SmartAccount,
+    auth::proof::{MlDsa65Proof, MlDsa87Proof, SignatureProofs, SignerProof},
+    tests::test_utils::{get_token_auth_context, setup, Ed25519TestSigner, TestSignerTrait as _},
 };
 use smart_account_interfaces::{
-    Ed25519Signer, MlDsa65Signer, MlDsa87Signer, MultisigMember, MultisigSigner, Signer,
-    SignerRole, SmartAccountError,
+    MlDsa65Signer, MlDsa87Signer, MultisigMember, MultisigSigner, Signer, SignerKey, SignerRole,
+    SmartAccountError,
 };
+use soroban_sdk::InvokeError;
 
 #[derive(Clone, Copy, Debug)]
 enum ParameterSet {
@@ -25,38 +28,49 @@ impl ParameterSet {
         }
     }
 
-    fn signer(self, env: &Env, public_key: &[u8]) -> Signer {
+    fn member(self, public_key_hash: BytesN<32>) -> MultisigMember {
         match self {
-            Self::MlDsa65 => Signer::MlDsa65(
-                MlDsa65Signer::new(BytesN::from_array(env, &public_key.try_into().unwrap())),
-                SignerRole::Admin,
-            ),
-            Self::MlDsa87 => Signer::MlDsa87(
-                MlDsa87Signer::new(BytesN::from_array(env, &public_key.try_into().unwrap())),
-                SignerRole::Admin,
-            ),
+            Self::MlDsa65 => MultisigMember::MlDsa65(MlDsa65Signer::new(public_key_hash)),
+            Self::MlDsa87 => MultisigMember::MlDsa87(MlDsa87Signer::new(public_key_hash)),
         }
     }
 
-    fn member(self, env: &Env, public_key: &[u8]) -> MultisigMember {
+    fn signer(self, public_key_hash: BytesN<32>) -> Signer {
         match self {
-            Self::MlDsa65 => MultisigMember::MlDsa65(MlDsa65Signer::new(BytesN::from_array(
-                env,
-                &public_key.try_into().unwrap(),
-            ))),
-            Self::MlDsa87 => MultisigMember::MlDsa87(MlDsa87Signer::new(BytesN::from_array(
-                env,
-                &public_key.try_into().unwrap(),
-            ))),
+            Self::MlDsa65 => {
+                Signer::MlDsa65(MlDsa65Signer::new(public_key_hash), SignerRole::Admin)
+            }
+            Self::MlDsa87 => {
+                Signer::MlDsa87(MlDsa87Signer::new(public_key_hash), SignerRole::Admin)
+            }
+        }
+    }
+
+    fn key(self, public_key_hash: BytesN<32>) -> SignerKey {
+        match self {
+            Self::MlDsa65 => SignerKey::MlDsa65(public_key_hash),
+            Self::MlDsa87 => SignerKey::MlDsa87(public_key_hash),
+        }
+    }
+
+    fn proof(self, env: &Env, public_key: &[u8]) -> SignerProof {
+        match self {
+            Self::MlDsa65 => SignerProof::MlDsa65(MlDsa65Proof {
+                public_key: BytesN::from_array(env, &public_key.try_into().unwrap()),
+                signature: BytesN::random(env),
+            }),
+            Self::MlDsa87 => SignerProof::MlDsa87(MlDsa87Proof {
+                public_key: BytesN::from_array(env, &public_key.try_into().unwrap()),
+                signature: BytesN::random(env),
+            }),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Registration {
+enum Authentication {
     TopLevel,
-    NewMultisigMember,
-    UpdatedMultisigMember,
+    MultisigMember,
 }
 
 fn public_key(t1: &[u16]) -> std::vec::Vec<u8> {
@@ -113,48 +127,50 @@ fn cases(n: usize) -> std::vec::Vec<(&'static str, std::vec::Vec<u16>, bool)> {
     ]
 }
 
-fn register(
+fn authenticate(
     env: &Env,
-    registration: Registration,
+    authentication: Authentication,
     set: ParameterSet,
     public_key: &[u8],
-) -> Result<(), SmartAccountError> {
+) -> Result<(), Result<SmartAccountError, InvokeError>> {
+    let public_key_hash = BytesN::from_array(env, &Sha256::digest(public_key).into());
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
-    let classic = MultisigMember::Ed25519(Ed25519Signer::new(
-        Ed25519TestSigner::generate(SignerRole::Admin).public_key(env),
-    ));
-    let existing_id = BytesN::random(env);
-    let existing = Signer::Multisig(
-        MultisigSigner::new(existing_id.clone(), vec![env, classic.clone()], 1),
-        SignerRole::Admin,
-    );
+    let multisig_id = BytesN::random(env);
+    let (signer, key, proof) = match authentication {
+        Authentication::TopLevel => (
+            set.signer(public_key_hash.clone()),
+            set.key(public_key_hash),
+            set.proof(env, public_key),
+        ),
+        Authentication::MultisigMember => (
+            Signer::Multisig(
+                MultisigSigner::new(
+                    multisig_id.clone(),
+                    vec![env, set.member(public_key_hash.clone())],
+                    1,
+                ),
+                SignerRole::Admin,
+            ),
+            SignerKey::Multisig(multisig_id),
+            SignerProof::Multisig(map![
+                env,
+                (set.key(public_key_hash), set.proof(env, public_key))
+            ]),
+        ),
+    };
     let contract_id = env.register(
         SmartAccount,
         (
-            vec![env, admin.into_signer(env), existing],
+            vec![env, admin.into_signer(env), signer],
             Vec::<Address>::new(env),
         ),
     );
-    let client = SmartAccountClient::new(env, &contract_id);
-    let member = set.member(env, public_key);
-    env.mock_all_auths();
-
-    let result = match registration {
-        Registration::TopLevel => client.try_add_signer(&set.signer(env, public_key)),
-        Registration::NewMultisigMember => client.try_add_signer(&Signer::Multisig(
-            MultisigSigner::new(BytesN::random(env), vec![env, member, classic], 2),
-            SignerRole::Admin,
-        )),
-        Registration::UpdatedMultisigMember => client.try_update_signer(&Signer::Multisig(
-            MultisigSigner::new(existing_id, vec![env, classic, member], 2),
-            SignerRole::Admin,
-        )),
-    };
-    match result {
-        Ok(Ok(())) => Ok(()),
-        Err(Ok(error)) => Err(error),
-        other => panic!("{other:?}"),
-    }
+    env.try_invoke_contract_check_auth::<SmartAccountError>(
+        &contract_id,
+        &BytesN::random(env),
+        SignatureProofs(map![env, (key, proof)]).into_val(env),
+        &vec![env, get_token_auth_context(env)],
+    )
 }
 
 #[test]
@@ -164,20 +180,16 @@ fn test_ml_dsa_public_key_rejected_when_over_an_eighth_of_t1_coefficients_are_ne
         for (name, t1, accepted) in cases(set.coefficients()) {
             let public_key = public_key(&t1);
             let expected = if accepted {
-                Ok(())
+                Err(Err(InvokeError::Abort))
             } else {
-                Err(SmartAccountError::InvalidPublicKey)
+                Err(Ok(SmartAccountError::InvalidPublicKey))
             };
-            for registration in [
-                Registration::TopLevel,
-                Registration::NewMultisigMember,
-                Registration::UpdatedMultisigMember,
-            ] {
+            for authentication in [Authentication::TopLevel, Authentication::MultisigMember] {
                 let env = setup();
                 assert_eq!(
-                    register(&env, registration, set, &public_key),
+                    authenticate(&env, authentication, set, &public_key),
                     expected,
-                    "{set:?}, {name}, {registration:?}"
+                    "{set:?}, {name}, {authentication:?}"
                 );
             }
         }

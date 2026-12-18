@@ -118,13 +118,13 @@ pub struct WebauthnSigner {
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MlDsa65Signer {
-    pub public_key: BytesN<1952>,
+    pub public_key_hash: BytesN<32>,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub struct MlDsa87Signer {
-    pub public_key: BytesN<2592>,
+    pub public_key_hash: BytesN<32>,
 }
 
 #[contracttype]
@@ -175,14 +175,14 @@ impl WebauthnSigner {
 }
 
 impl MlDsa65Signer {
-    pub fn new(public_key: BytesN<1952>) -> Self {
-        Self { public_key }
+    pub fn new(public_key_hash: BytesN<32>) -> Self {
+        Self { public_key_hash }
     }
 }
 
 impl MlDsa87Signer {
-    pub fn new(public_key: BytesN<2592>) -> Self {
-        Self { public_key }
+    pub fn new(public_key_hash: BytesN<32>) -> Self {
+        Self { public_key_hash }
     }
 }
 
@@ -244,15 +244,13 @@ impl From<WebauthnSigner> for SignerKey {
 
 impl From<MlDsa65Signer> for SignerKey {
     fn from(signer: MlDsa65Signer) -> Self {
-        let env = signer.public_key.env().clone();
-        SignerKey::MlDsa65(env.crypto().sha256(&signer.public_key.into()).to_bytes())
+        SignerKey::MlDsa65(signer.public_key_hash)
     }
 }
 
 impl From<MlDsa87Signer> for SignerKey {
     fn from(signer: MlDsa87Signer) -> Self {
-        let env = signer.public_key.env().clone();
-        SignerKey::MlDsa87(env.crypto().sha256(&signer.public_key.into()).to_bytes())
+        SignerKey::MlDsa87(signer.public_key_hash)
     }
 }
 
