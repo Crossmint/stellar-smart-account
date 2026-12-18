@@ -25,7 +25,7 @@ const OTHER_WALLET_WASM: &[u8] =
 
 /// One call of a setter. The `Other*` variants target a project, wallet or Wasm
 /// hash that the fixture's wallet does not have. `UnpauseSelf` is the wallet's own
-/// call, with the pause nonce of that moment.
+/// call.
 #[derive(Clone, Copy, Debug)]
 enum Write {
     Global(bool),
@@ -168,7 +168,7 @@ impl Fixture {
                 };
                 (
                     "unpause_self",
-                    self.unpause_self_args(&self.wallet, pause_nonce),
+                    self.unpause_self_args(&self.wallet),
                     event.to_xdr(env, &self.registry),
                 )
             }
@@ -209,34 +209,26 @@ impl Fixture {
             .is_paused(&self.wallet, &self.project_key_hash)
     }
 
-    fn unpause_self_args(&self, wallet: &Address, expected_pause_nonce: u64) -> Vec<Val> {
-        (
-            wallet.clone(),
-            self.project_key_hash.clone(),
-            expected_pause_nonce,
-        )
-            .into_val(&self.env)
+    fn unpause_self_args(&self, wallet: &Address) -> Vec<Val> {
+        (wallet.clone(), self.project_key_hash.clone()).into_val(&self.env)
     }
 
     /// `unpause_self` for the fixture's wallet, approved by `approver` or by nobody.
     /// `Err(None)` is a refusal that is not one of the registry's own errors.
     fn try_unpause_self(
         &self,
-        expected_pause_nonce: u64,
         approver: Option<&Address>,
     ) -> Result<(), Option<PausableRegistryError>> {
-        let args = self.unpause_self_args(&self.wallet, expected_pause_nonce);
+        let args = self.unpause_self_args(&self.wallet);
         match approver {
             Some(approver) => self.approve_next_call(approver, "unpause_self", args),
             None => {
                 self.env.set_auths(&[]);
             }
         }
-        let result = self.client().try_unpause_self(
-            &self.wallet,
-            &self.project_key_hash,
-            &expected_pause_nonce,
-        );
+        let result = self
+            .client()
+            .try_unpause_self(&self.wallet, &self.project_key_hash);
         match result {
             Ok(_) => Ok(()),
             Err(Ok(error)) => Err(Some(error)),
@@ -417,7 +409,6 @@ fn test_pause_nonce_goes_up_by_one_on_each_global_project_or_wallet_pause() {
         (&[Wallet(true), Project(true), Global(true)], 3),
         (&[Project(true), Project(true)], 2),
         (&[Global(true), Global(false)], 1),
-        (&[Global(false)], 0),
         (&[Version(true)], 0),
         (&[Global(true), Version(true), OtherWallet(true)], 2),
     ];
@@ -439,7 +430,9 @@ fn test_write_not_approved_by_the_pauser_account_is_refused_and_changes_nothing(
     for setter in SETTERS {
         for paused_before in [false, true] {
             let fixture = Fixture::new();
-            fixture.write(&[setter(paused_before)]);
+            if paused_before {
+                fixture.write(&[setter(true)]);
+            }
             let nonce_before = fixture.client().pause_nonce();
             let approvers = [
                 ("another address", Some(Address::generate(&fixture.env))),
@@ -467,6 +460,9 @@ fn test_each_write_emits_its_event() {
     for setter in SETTERS {
         for paused in [true, false] {
             let fixture = Fixture::new();
+            if !paused {
+                fixture.write(&[setter(true)]);
+            }
             let write = setter(paused);
             let (_, _, event) = fixture.call_of(write);
 
@@ -474,6 +470,42 @@ fn test_each_write_emits_its_event() {
 
             assert_eq!(fixture.env.events().all(), std::vec![event], "{write:?}");
         }
+    }
+}
+
+/// Each row: the pauses before, then the unpause that finds no pause to end.
+#[test]
+fn test_unpause_of_a_pause_that_does_not_exist_is_refused_and_emits_nothing() {
+    let cases: &[(&[Write], Write)] = &[
+        (&[], Global(false)),
+        (&[], Project(false)),
+        (&[], Wallet(false)),
+        (&[], Version(false)),
+        (&[Project(true)], OtherProject(false)),
+        (&[Wallet(true)], OtherWallet(false)),
+        (&[Version(true)], OtherVersion(false)),
+        (&[Global(true), Global(false)], Global(false)),
+    ];
+
+    for (writes, unpause) in cases {
+        let fixture = Fixture::new();
+        fixture.write(writes);
+        let paused_before = fixture.paused();
+        let (function, args, _) = fixture.call_of(*unpause);
+        fixture.approve_next_call(&fixture.pauser_account, function, args.clone());
+
+        let result = fixture
+            .env
+            .try_invoke_contract::<(), PausableRegistryError>(
+                &fixture.registry,
+                &Symbol::new(&fixture.env, function),
+                args,
+            );
+
+        let case = std::format!("{unpause:?} after {writes:?}");
+        assert_eq!(result, Err(Ok(PausableRegistryError::NotPaused)), "{case}");
+        assert_eq!(fixture.env.events().all(), std::vec![], "{case}");
+        assert_eq!(fixture.paused(), paused_before, "{case}");
     }
 }
 
@@ -487,7 +519,7 @@ fn test_unpause_self_stores_the_pause_nonce_for_that_wallet_only() {
     fixture.write(&[Global(true), OtherWallet(true)]);
     let (_, _, event) = fixture.call_of(UnpauseSelf);
 
-    let result = fixture.try_unpause_self(2, Some(&fixture.wallet));
+    let result = fixture.try_unpause_self(Some(&fixture.wallet));
 
     assert_eq!(result, Ok(()));
     assert_eq!(fixture.env.events().all(), std::vec![event]);
@@ -498,61 +530,62 @@ fn test_unpause_self_stores_the_pause_nonce_for_that_wallet_only() {
     assert!(client.is_paused(&fixture.other_wallet, &fixture.project_key_hash));
 }
 
-/// Each row: the calls before, the pause nonce the wallet expects, the error.
 #[test]
-fn test_unpause_self_is_refused_when_not_paused_or_on_another_pause_nonce() {
-    use PausableRegistryError::{PauseNonceChanged, WalletNotPaused};
-    let cases: &[(&str, &[Write], u64, PausableRegistryError)] = &[
-        ("nothing paused", &[], 0, WalletNotPaused),
-        (
-            "another wallet paused",
-            &[OtherWallet(true)],
-            1,
-            WalletNotPaused,
-        ),
-        (
-            "pause removed",
-            &[Global(true), Global(false)],
-            1,
-            WalletNotPaused,
-        ),
-        (
-            "already unpaused",
-            &[Global(true), UnpauseSelf],
-            1,
-            WalletNotPaused,
-        ),
-        (
-            "nonce behind",
-            &[Global(true), OtherWallet(true)],
-            1,
-            PauseNonceChanged,
-        ),
-        ("nonce ahead", &[Global(true)], 2, PauseNonceChanged),
-        (
-            "version pause alone",
-            &[Version(true)],
-            1,
-            PauseNonceChanged,
-        ),
+fn test_unpause_self_is_refused_when_the_wallet_is_not_paused() {
+    let cases: &[(&str, &[Write])] = &[
+        ("nothing paused", &[]),
+        ("another wallet paused", &[OtherWallet(true)]),
+        ("pause removed", &[Global(true), Global(false)]),
+        ("already unpaused", &[Global(true), UnpauseSelf]),
     ];
 
-    for (case, writes, expected_pause_nonce, error) in cases {
+    for (case, writes) in cases {
         let fixture = Fixture::new();
         fixture.write(writes);
-        let paused_before = fixture.paused();
         let unpause_nonce_before = fixture.client().unpause_nonce(&fixture.wallet);
 
-        let result = fixture.try_unpause_self(*expected_pause_nonce, Some(&fixture.wallet));
+        let result = fixture.try_unpause_self(Some(&fixture.wallet));
 
-        assert_eq!(result, Err(Some(*error)), "{case}");
-        assert_eq!(fixture.paused(), paused_before, "{case}");
+        assert_eq!(
+            result,
+            Err(Some(PausableRegistryError::WalletNotPaused)),
+            "{case}"
+        );
+        assert!(!fixture.paused(), "{case}");
         assert_eq!(
             fixture.client().unpause_nonce(&fixture.wallet),
             unpause_nonce_before,
             "{case}"
         );
     }
+}
+
+/// The wallet signs no pause nonce, so a pause that lands before its call is
+/// ended with the others.
+#[test]
+fn test_unpause_self_ends_every_pause_that_covers_the_wallet_at_that_moment() {
+    let fixture = Fixture::new();
+    fixture.write(&[Global(true), OtherWallet(true), Wallet(true)]);
+
+    let result = fixture.try_unpause_self(Some(&fixture.wallet));
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(fixture.client().unpause_nonce(&fixture.wallet), 3);
+    assert!(!fixture.paused());
+}
+
+/// The unpause nonce does not end a version pause, so the call succeeds and the
+/// wallet stays paused.
+#[test]
+fn test_unpause_self_under_a_version_pause_alone_leaves_the_wallet_paused() {
+    let fixture = Fixture::new();
+    fixture.write(&[Global(true), Global(false), Version(true)]);
+
+    let result = fixture.try_unpause_self(Some(&fixture.wallet));
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(fixture.client().unpause_nonce(&fixture.wallet), 1);
+    assert!(fixture.paused());
 }
 
 /// The pauser account has its own calls for this: `unpause_global`,
@@ -568,7 +601,7 @@ fn test_unpause_self_not_approved_by_the_wallet_is_refused() {
     ];
 
     for (case, approver) in approvers {
-        let result = fixture.try_unpause_self(1, approver.as_ref());
+        let result = fixture.try_unpause_self(approver.as_ref());
 
         assert_eq!(result, Err(None), "{case}");
         assert!(fixture.paused(), "{case}");
