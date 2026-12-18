@@ -94,3 +94,10 @@ pub struct UpgradeStartedEvent {
 pub struct UpgradeCompletedEvent {
     pub contract: Address,
 }
+
+/// Emitted when a signer rotation blocks every earlier signer.
+#[contractevent(topics = ["signer", "rotated"])]
+#[derive(Clone)]
+pub struct SignersRotatedEvent {
+    pub signer_generation: u32,
+}

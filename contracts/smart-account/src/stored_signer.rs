@@ -1,5 +1,6 @@
 #![allow(clippy::enum_variant_names)]
 
+use crate::config::SIGNER_GENERATION_KEY;
 use smart_account_interfaces::{
     AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigSigner,
     Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole, SmartAccountError, SpendingLimit,
@@ -62,8 +63,34 @@ pub fn has_version_tag(env: &Env, stored: &Val) -> bool {
         == Some(symbol_short!("V3"))
 }
 
+/// The storage key of a signer that was added under a signer generation above 0.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub enum GenerationKey {
+    Signer(u32, SignerKey),
+}
+
+/// The wallet finds only the signers that were added under this number. A signer
+/// rotation raises it, which blocks every earlier signer without listing them.
+pub fn signer_generation(env: &Env) -> u32 {
+    env.storage()
+        .instance()
+        .get(&SIGNER_GENERATION_KEY)
+        .unwrap_or(0)
+}
+
+/// Generation 0 keeps the key layout of the wallets that exist, so they need no
+/// data migration.
+pub fn signer_storage_key(env: &Env, key: &SignerKey) -> Val {
+    match signer_generation(env) {
+        0 => key.into_val(env),
+        generation => GenerationKey::Signer(generation, key.clone()).into_val(env),
+    }
+}
+
 pub fn load_signer(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAccountError> {
-    let Some(stored) = env.storage().persistent().get::<_, Val>(key) else {
+    let storage_key = signer_storage_key(env, key);
+    let Some(stored) = env.storage().persistent().get::<_, Val>(&storage_key) else {
         return Ok(None);
     };
     if has_version_tag(env, &stored) {
