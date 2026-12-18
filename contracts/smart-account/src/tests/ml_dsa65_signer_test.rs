@@ -12,8 +12,7 @@ use crate::{
     },
 };
 use smart_account_interfaces::{
-    Ed25519Signer, MlDsa65PublicKey, MlDsa65Signer, NewMultisigMember, NewMultisigSigner,
-    NewSigner, Signer, SignerKey, SignerRole,
+    Ed25519Signer, MlDsa65Signer, MultisigMember, MultisigSigner, Signer, SignerKey, SignerRole,
 };
 
 fn payload_hash(env: &Env) -> soroban_sdk::crypto::Hash<32> {
@@ -145,7 +144,7 @@ fn test_ml_dsa65_end_to_end_auth() {
     let contract_id = env.register(
         SmartAccount,
         (
-            vec![&env, signer.new_signer(&env)],
+            vec![&env, signer.into_signer(&env)],
             Vec::<Address>::new(&env),
         ),
     );
@@ -168,7 +167,7 @@ fn test_ml_dsa65_unknown_key_id_rejected() {
     let contract_id = env.register(
         SmartAccount,
         (
-            vec![&env, signer.new_signer(&env)],
+            vec![&env, signer.into_signer(&env)],
             Vec::<Address>::new(&env),
         ),
     );
@@ -200,17 +199,17 @@ fn register_hybrid_account(env: &Env) -> HybridAccount {
     let id = BytesN::random(env);
     let members = vec![
         env,
-        NewMultisigMember::Ed25519(Ed25519Signer::new(classic.public_key(env))),
-        NewMultisigMember::MlDsa65(MlDsa65PublicKey::new(post_quantum.public_key(env))),
+        MultisigMember::Ed25519(Ed25519Signer::new(classic.public_key(env))),
+        MultisigMember::MlDsa65(MlDsa65Signer::new(post_quantum.public_key_hash(env))),
     ];
-    let multisig = NewSigner::Multisig(
-        NewMultisigSigner::new(id.clone(), members, 2),
+    let multisig = Signer::Multisig(
+        MultisigSigner::new(id.clone(), members, 2),
         SignerRole::Admin,
     );
     let contract_id = env.register(
         SmartAccount,
         (
-            vec![env, admin.new_signer(env), multisig],
+            vec![env, admin.into_signer(env), multisig],
             Vec::<Address>::new(env),
         ),
     );
@@ -273,20 +272,20 @@ fn test_multisig_duplicate_ml_dsa65_member_rejected() {
     let env = setup();
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let member =
-        MlDsa65PublicKey::new(MlDsa65TestSigner::generate(SignerRole::Admin).public_key(&env));
+        MlDsa65Signer::new(MlDsa65TestSigner::generate(SignerRole::Admin).public_key_hash(&env));
     let members = vec![
         &env,
-        NewMultisigMember::MlDsa65(member.clone()),
-        NewMultisigMember::MlDsa65(member),
+        MultisigMember::MlDsa65(member.clone()),
+        MultisigMember::MlDsa65(member),
     ];
-    let multisig = NewSigner::Multisig(
-        NewMultisigSigner::new(BytesN::random(&env), members, 2),
+    let multisig = Signer::Multisig(
+        MultisigSigner::new(BytesN::random(&env), members, 2),
         SignerRole::Admin,
     );
     env.register(
         SmartAccount,
         (
-            vec![&env, admin.new_signer(&env), multisig],
+            vec![&env, admin.into_signer(&env), multisig],
             Vec::<Address>::new(&env),
         ),
     );

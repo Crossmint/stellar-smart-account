@@ -1,7 +1,7 @@
 use soroban_sdk::contractclient;
 use soroban_sdk::{Address, Env, Vec};
 
-use crate::auth::types::{NewSigner, Signer, SignerKey};
+use crate::auth::types::{Signer, SignerKey};
 use crate::error::SmartAccountError;
 
 /// Public API of the Smart Account contract.
@@ -10,11 +10,11 @@ use crate::error::SmartAccountError;
 #[contractclient(name = "SmartAccountClient")]
 pub trait SmartAccountInterface {
     /// Initializes the contract with the given signers and plugins.
-    fn __constructor(env: Env, signers: Vec<NewSigner>, plugins: Vec<Address>);
+    fn __constructor(env: Env, signers: Vec<Signer>, plugins: Vec<Address>);
     /// Adds a new signer to the account.
-    fn add_signer(env: &Env, signer: NewSigner) -> Result<(), SmartAccountError>;
+    fn add_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError>;
     /// Updates an existing signer configuration.
-    fn update_signer(env: &Env, signer: NewSigner) -> Result<(), SmartAccountError>;
+    fn update_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError>;
     /// Revokes a signer by key.
     fn revoke_signer(env: &Env, signer: SignerKey) -> Result<(), SmartAccountError>;
     /// Gets a signer by key.

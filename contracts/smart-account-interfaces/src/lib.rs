@@ -8,10 +8,9 @@ pub mod plugin;
 pub use account::{SmartAccountClient, SmartAccountInterface};
 pub use auth::policy::interface::{PolicyError, SmartAccountPolicy, SmartAccountPolicyClient};
 pub use auth::types::{
-    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65PublicKey, MlDsa65Signer,
-    MlDsa87PublicKey, MlDsa87Signer, MultisigMember, MultisigSigner, NewMultisigMember,
-    NewMultisigSigner, NewSigner, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole,
-    SpendTrackerKey, SpendingLimit, SpendingTracker, TokenTransferPolicy, WebauthnSigner,
+    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigMember,
+    MultisigSigner, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole, SpendTrackerKey,
+    SpendingLimit, SpendingTracker, TokenTransferPolicy, WebauthnSigner,
 };
 pub use error::SmartAccountError;
 pub use plugin::{SmartAccountPlugin, SmartAccountPluginClient};

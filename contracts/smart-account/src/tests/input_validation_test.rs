@@ -12,14 +12,13 @@ use crate::config::{
 use crate::error::Error;
 use crate::stored_signer::signer_to_stored_val;
 use crate::tests::test_utils::{
-    as_new_signer, register_stellar_asset, setup, Ed25519TestSigner, MlDsa65TestSigner,
-    MlDsa87TestSigner, Secp256r1TestSigner, TestSignerTrait as _,
+    register_stellar_asset, setup, Ed25519TestSigner, MlDsa65TestSigner, MlDsa87TestSigner,
+    Secp256r1TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
-    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65PublicKey, MlDsa87PublicKey,
-    NewMultisigMember, NewMultisigSigner, NewSigner, Secp256r1Signer, Signer, SignerKey,
-    SignerPolicy, SignerRole, SpendTrackerKey, SpendingLimit, SpendingTracker, TokenTransferPolicy,
-    WebauthnSigner,
+    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigMember,
+    MultisigSigner, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole, SpendTrackerKey,
+    SpendingLimit, SpendingTracker, TokenTransferPolicy, WebauthnSigner,
 };
 
 fn register_account(env: &Env) -> Address {
@@ -32,8 +31,8 @@ fn register_account(env: &Env) -> Address {
 
 fn add_and_update(
     env: &Env,
-    valid: &NewSigner,
-    candidate: &NewSigner,
+    valid: &Signer,
+    candidate: &Signer,
 ) -> (Result<(), Error>, Result<(), Error>) {
     let client = SmartAccountClient::new(env, &register_account(env));
     env.mock_all_auths();
@@ -80,11 +79,8 @@ fn add_and_update_policies(
     let public_key = Ed25519TestSigner::generate(SignerRole::Admin).public_key(env);
     add_and_update(
         env,
-        &as_new_signer(
-            env,
-            &standard_signer(env, &public_key, &[policy(env, policy_id)]),
-        ),
-        &as_new_signer(env, &standard_signer(env, &public_key, candidate)),
+        &standard_signer(env, &public_key, &[policy(env, policy_id)]),
+        &standard_signer(env, &public_key, candidate),
     )
 }
 
@@ -118,7 +114,7 @@ fn test_policies_with_the_same_identity_rejected() {
         policy_address: Address::generate(&env),
     });
     let signer = |policies| {
-        NewSigner::Ed25519(
+        Signer::Ed25519(
             Ed25519Signer::new(public_key.clone()),
             SignerRole::Standard(policies, 0),
         )
@@ -281,22 +277,19 @@ fn test_allowed_recipients_above_bound_or_duplicated_rejected() {
 
 fn add_and_update_members(
     env: &Env,
-    members: Vec<NewMultisigMember>,
+    members: Vec<MultisigMember>,
 ) -> (Result<(), Error>, Result<(), Error>) {
     let id = BytesN::random(env);
     let valid = vec![
         env,
-        NewMultisigMember::Ed25519(Ed25519Signer::new(
+        MultisigMember::Ed25519(Ed25519Signer::new(
             Ed25519TestSigner::generate(SignerRole::Admin).public_key(env),
         )),
     ];
     add_and_update(
         env,
-        &NewSigner::Multisig(
-            NewMultisigSigner::new(id.clone(), valid, 1),
-            SignerRole::Admin,
-        ),
-        &NewSigner::Multisig(NewMultisigSigner::new(id, members, 1), SignerRole::Admin),
+        &Signer::Multisig(MultisigSigner::new(id.clone(), valid, 1), SignerRole::Admin),
+        &Signer::Multisig(MultisigSigner::new(id, members, 1), SignerRole::Admin),
     )
 }
 
@@ -304,15 +297,15 @@ fn p256_public_key(env: &Env) -> BytesN<65> {
     Secp256r1TestSigner::generate(SignerRole::Admin).public_key(env)
 }
 
-fn webauthn_member(env: &Env, key_id: &[u8], public_key: &BytesN<65>) -> NewMultisigMember {
-    NewMultisigMember::Webauthn(WebauthnSigner::new(
+fn webauthn_member(env: &Env, key_id: &[u8], public_key: &BytesN<65>) -> MultisigMember {
+    MultisigMember::Webauthn(WebauthnSigner::new(
         Bytes::from_slice(env, key_id),
         public_key.clone(),
     ))
 }
 
-fn secp256r1_member(public_key: &BytesN<65>) -> NewMultisigMember {
-    NewMultisigMember::Secp256r1(Secp256r1Signer::new(public_key.clone()))
+fn secp256r1_member(public_key: &BytesN<65>) -> MultisigMember {
+    MultisigMember::Secp256r1(Secp256r1Signer::new(public_key.clone()))
 }
 
 #[test]
@@ -361,7 +354,7 @@ fn test_multisig_members_with_the_same_p256_public_key_rejected() {
 fn test_multisig_above_member_or_public_key_size_bound_rejected() {
     let env = setup();
     let ed25519 = |env: &Env| {
-        NewMultisigMember::Ed25519(Ed25519Signer::new(
+        MultisigMember::Ed25519(Ed25519Signer::new(
             Ed25519TestSigner::generate(SignerRole::Admin).public_key(env),
         ))
     };
@@ -374,16 +367,16 @@ fn test_multisig_above_member_or_public_key_size_bound_rejected() {
         )
     };
     let ml_dsa65 = |env: &Env| {
-        NewMultisigMember::MlDsa65(MlDsa65PublicKey::new(
-            MlDsa65TestSigner::generate(SignerRole::Admin).public_key(env),
+        MultisigMember::MlDsa65(MlDsa65Signer::new(
+            MlDsa65TestSigner::generate(SignerRole::Admin).public_key_hash(env),
         ))
     };
     let ml_dsa87 = |env: &Env| {
-        NewMultisigMember::MlDsa87(MlDsa87PublicKey::new(
-            MlDsa87TestSigner::generate(SignerRole::Admin).public_key(env),
+        MultisigMember::MlDsa87(MlDsa87Signer::new(
+            MlDsa87TestSigner::generate(SignerRole::Admin).public_key_hash(env),
         ))
     };
-    type Member = fn(&Env) -> NewMultisigMember;
+    type Member = fn(&Env) -> MultisigMember;
     let cases: [(&str, Member, u32); 5] = [
         ("ed25519", ed25519, MAX_MULTISIG_MEMBERS),
         ("secp256r1", secp256r1, MAX_MULTISIG_MEMBERS),
@@ -454,7 +447,7 @@ fn test_policy_with_missing_or_misspelled_restriction_key_rejected() {
         let invoke = |function: &str| {
             let client = SmartAccountClient::new(&env, &register_account(&env));
             if function == "update_signer" {
-                client.add_signer(&as_new_signer(&env, &valid));
+                client.add_signer(&valid);
             }
             let result = env.try_invoke_contract::<(), Error>(
                 &client.address,
@@ -512,7 +505,7 @@ fn test_each_restriction_variant_stored_as_sent() {
         };
         let signer = standard_signer(&env, &public_key, &[policy]);
 
-        client.add_signer(&as_new_signer(&env, &signer));
+        client.add_signer(&signer);
 
         assert_eq!(
             client.get_signer(&SignerKey::Ed25519(public_key)),
@@ -527,11 +520,11 @@ fn test_multisig_key_bytes_above_bound_rejected() {
     let env = setup();
     let mut ml_dsa87_at_bound = Vec::new(&env);
     for _ in 0..MAX_MULTISIG_KEY_BYTES / 2592 {
-        ml_dsa87_at_bound.push_back(NewMultisigMember::MlDsa87(MlDsa87PublicKey::new(
-            MlDsa87TestSigner::generate(SignerRole::Admin).public_key(&env),
+        ml_dsa87_at_bound.push_back(MultisigMember::MlDsa87(MlDsa87Signer::new(
+            MlDsa87TestSigner::generate(SignerRole::Admin).public_key_hash(&env),
         )));
     }
-    let with = |member: NewMultisigMember| {
+    let with = |member: MultisigMember| {
         let mut members = ml_dsa87_at_bound.clone();
         members.push_back(member);
         members
@@ -543,7 +536,7 @@ fn test_multisig_key_bytes_above_bound_rejected() {
     let cases = [
         (
             "ml-dsa-87 at bound and ed25519",
-            with(NewMultisigMember::Ed25519(Ed25519Signer::new(
+            with(MultisigMember::Ed25519(Ed25519Signer::new(
                 Ed25519TestSigner::generate(SignerRole::Admin).public_key(&env),
             ))),
             Err(Error::MultisigTooLarge),

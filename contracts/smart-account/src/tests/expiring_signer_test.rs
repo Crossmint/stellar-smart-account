@@ -162,7 +162,7 @@ fn test_add_signer_with_past_expiration_rejected() {
 
     env.mock_all_auths();
     let res = env.as_contract(&cid, || {
-        SmartAccount::add_signer(&env, expired.new_signer(&env))
+        SmartAccount::add_signer(&env, expired.into_signer(&env))
     });
     assert_eq!(res.unwrap_err(), Error::SignerExpired);
 }
@@ -186,7 +186,7 @@ fn test_add_signer_with_current_timestamp_as_expiration_rejected() {
 
     env.mock_all_auths();
     let res = env.as_contract(&cid, || {
-        SmartAccount::add_signer(&env, at_boundary.new_signer(&env))
+        SmartAccount::add_signer(&env, at_boundary.into_signer(&env))
     });
     assert_eq!(res.unwrap_err(), Error::SignerExpired);
 }
@@ -209,7 +209,7 @@ fn test_add_signer_with_future_expiration_succeeds() {
 
     env.mock_all_auths();
     let res = env.as_contract(&cid, || {
-        SmartAccount::add_signer(&env, future.new_signer(&env))
+        SmartAccount::add_signer(&env, future.into_signer(&env))
     });
     assert!(res.is_ok());
 }
@@ -241,7 +241,7 @@ fn test_update_signer_extend_expiration() {
     let extended = with_role(&expiring, SignerRole::Standard(None, 500));
     env.mock_all_auths();
     env.as_contract(&cid, || {
-        SmartAccount::update_signer(&env, extended.new_signer(&env))
+        SmartAccount::update_signer(&env, extended.into_signer(&env))
     })
     .unwrap();
 
@@ -269,7 +269,7 @@ fn test_update_signer_remove_expiration() {
     let no_expiry = with_role(&expiring, SignerRole::Standard(None, 0));
     env.mock_all_auths();
     env.as_contract(&cid, || {
-        SmartAccount::update_signer(&env, no_expiry.new_signer(&env))
+        SmartAccount::update_signer(&env, no_expiry.into_signer(&env))
     })
     .unwrap();
 

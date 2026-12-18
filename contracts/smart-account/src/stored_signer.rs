@@ -1,8 +1,8 @@
 #![allow(clippy::enum_variant_names)]
 
 use smart_account_interfaces::{
-    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65PublicKey, MlDsa87PublicKey,
-    NewMultisigSigner, NewSigner, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole,
+    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigMember,
+    MultisigSigner, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole,
     SmartAccountError, SpendingLimit, TokenTransferPolicy, WebauthnSigner,
 };
 use soroban_sdk::{
@@ -13,8 +13,49 @@ use soroban_sdk::{
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoredSigner {
-    V3(NewSigner),
+    V3(V3Signer),
     V4(Signer),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FullKeyMlDsa65Signer {
+    pub public_key: BytesN<1952>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FullKeyMlDsa87Signer {
+    pub public_key: BytesN<2592>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub enum FullKeyMultisigMember {
+    Ed25519(Ed25519Signer),
+    Secp256r1(Secp256r1Signer),
+    Webauthn(WebauthnSigner),
+    MlDsa65(FullKeyMlDsa65Signer),
+    MlDsa87(FullKeyMlDsa87Signer),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FullKeyMultisigSigner {
+    pub id: BytesN<32>,
+    pub members: Vec<FullKeyMultisigMember>,
+    pub threshold: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub enum V3Signer {
+    Ed25519(Ed25519Signer, SignerRole),
+    Secp256r1(Secp256r1Signer, SignerRole),
+    Webauthn(WebauthnSigner, SignerRole),
+    Multisig(FullKeyMultisigSigner, SignerRole),
+    MlDsa65(FullKeyMlDsa65Signer, SignerRole),
+    MlDsa87(FullKeyMlDsa87Signer, SignerRole),
 }
 
 #[contracttype]
@@ -50,9 +91,9 @@ pub enum UntaggedSigner {
     Ed25519(Ed25519Signer, UntaggedSignerRole),
     Secp256r1(Secp256r1Signer, UntaggedSignerRole),
     Webauthn(WebauthnSigner, UntaggedSignerRole),
-    Multisig(NewMultisigSigner, UntaggedSignerRole),
-    MlDsa65(MlDsa65PublicKey, UntaggedSignerRole),
-    MlDsa87(MlDsa87PublicKey, UntaggedSignerRole),
+    Multisig(FullKeyMultisigSigner, UntaggedSignerRole),
+    MlDsa65(FullKeyMlDsa65Signer, UntaggedSignerRole),
+    MlDsa87(FullKeyMlDsa87Signer, UntaggedSignerRole),
 }
 
 pub fn has_version_tag(env: &Env, stored: &Val) -> bool {
@@ -68,10 +109,10 @@ pub fn load_signer(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAc
         return Ok(None);
     };
     if has_version_tag(env, &stored) {
-        return Ok(Some(match StoredSigner::from_val(env, &stored) {
-            StoredSigner::V3(signer) => signer.to_signer(env),
-            StoredSigner::V4(signer) => signer,
-        }));
+        return match StoredSigner::from_val(env, &stored) {
+            StoredSigner::V3(signer) => convert_v3_signer(env, signer).map(Some),
+            StoredSigner::V4(signer) => Ok(Some(signer)),
+        };
     }
     let untagged = UntaggedSigner::try_from_val(env, &stored)
         .map_err(|_| SmartAccountError::MigrationSignerTypeMismatch)?;
@@ -80,6 +121,17 @@ pub fn load_signer(env: &Env, key: &SignerKey) -> Result<Option<Signer>, SmartAc
 
 pub fn signer_to_stored_val(env: &Env, signer: &Signer) -> Val {
     StoredSigner::V4(signer.clone()).into_val(env)
+}
+
+fn convert_v3_signer(env: &Env, signer: V3Signer) -> Result<Signer, SmartAccountError> {
+    Ok(match signer {
+        V3Signer::Ed25519(signer, role) => Signer::Ed25519(signer, role),
+        V3Signer::Secp256r1(signer, role) => Signer::Secp256r1(signer, role),
+        V3Signer::Webauthn(signer, role) => Signer::Webauthn(signer, role),
+        V3Signer::Multisig(signer, role) => Signer::Multisig(convert_multisig(env, signer)?, role),
+        V3Signer::MlDsa65(signer, role) => Signer::MlDsa65(convert_ml_dsa65(env, signer), role),
+        V3Signer::MlDsa87(signer, role) => Signer::MlDsa87(convert_ml_dsa87(env, signer), role),
+    })
 }
 
 fn convert_signer(env: &Env, signer: UntaggedSigner) -> Result<Signer, SmartAccountError> {
@@ -92,15 +144,46 @@ fn convert_signer(env: &Env, signer: UntaggedSigner) -> Result<Signer, SmartAcco
             Signer::Webauthn(signer, convert_role(env, role)?)
         }
         UntaggedSigner::Multisig(signer, role) => {
-            Signer::Multisig(signer.to_multisig(env), convert_role(env, role)?)
+            Signer::Multisig(convert_multisig(env, signer)?, convert_role(env, role)?)
         }
-        UntaggedSigner::MlDsa65(key, role) => {
-            Signer::MlDsa65(key.to_signer(env), convert_role(env, role)?)
+        UntaggedSigner::MlDsa65(signer, role) => {
+            Signer::MlDsa65(convert_ml_dsa65(env, signer), convert_role(env, role)?)
         }
-        UntaggedSigner::MlDsa87(key, role) => {
-            Signer::MlDsa87(key.to_signer(env), convert_role(env, role)?)
+        UntaggedSigner::MlDsa87(signer, role) => {
+            Signer::MlDsa87(convert_ml_dsa87(env, signer), convert_role(env, role)?)
         }
     })
+}
+
+fn convert_ml_dsa65(env: &Env, signer: FullKeyMlDsa65Signer) -> MlDsa65Signer {
+    MlDsa65Signer::new(env.crypto().sha256(&signer.public_key.into()).to_bytes())
+}
+
+fn convert_ml_dsa87(env: &Env, signer: FullKeyMlDsa87Signer) -> MlDsa87Signer {
+    MlDsa87Signer::new(env.crypto().sha256(&signer.public_key.into()).to_bytes())
+}
+
+fn convert_multisig(
+    env: &Env,
+    signer: FullKeyMultisigSigner,
+) -> Result<MultisigSigner, SmartAccountError> {
+    let mut members = Vec::new(env);
+    for member in signer.members.try_iter() {
+        members.push_back(
+            match member.map_err(|_| SmartAccountError::MigrationSignerTypeMismatch)? {
+                FullKeyMultisigMember::Ed25519(member) => MultisigMember::Ed25519(member),
+                FullKeyMultisigMember::Secp256r1(member) => MultisigMember::Secp256r1(member),
+                FullKeyMultisigMember::Webauthn(member) => MultisigMember::Webauthn(member),
+                FullKeyMultisigMember::MlDsa65(member) => {
+                    MultisigMember::MlDsa65(convert_ml_dsa65(env, member))
+                }
+                FullKeyMultisigMember::MlDsa87(member) => {
+                    MultisigMember::MlDsa87(convert_ml_dsa87(env, member))
+                }
+            },
+        );
+    }
+    Ok(MultisigSigner::new(signer.id, members, signer.threshold))
 }
 
 fn convert_role(env: &Env, role: UntaggedSignerRole) -> Result<SignerRole, SmartAccountError> {

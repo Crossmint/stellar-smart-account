@@ -24,18 +24,18 @@ use crate::migration::v1_to_v2::V1ToV2MigrationData;
 use crate::migration::v1_types::V1SignerKey;
 use crate::migration::{get_contract_version, set_contract_version, MigrationData};
 use crate::stored_signer::{
-    has_version_tag, StoredSigner, UntaggedSigner, UntaggedSignerPolicy, UntaggedSignerRole,
+    has_version_tag, FullKeyMlDsa65Signer, FullKeyMlDsa87Signer, FullKeyMultisigMember,
+    FullKeyMultisigSigner, StoredSigner, UntaggedSigner, UntaggedSignerPolicy, UntaggedSignerRole,
     UntaggedTokenTransferPolicy,
 };
 use crate::tests::test_utils::{
-    as_new_signer, get_token_auth_context, register_stellar_asset, Ed25519TestSigner,
-    MlDsa65TestSigner, MlDsa87TestSigner, TestSignerTrait as _,
+    get_token_auth_context, register_stellar_asset, Ed25519TestSigner, MlDsa65TestSigner,
+    MlDsa87TestSigner, TestSignerTrait as _,
 };
 use smart_account_interfaces::{
-    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65PublicKey, MlDsa65Signer,
-    MlDsa87PublicKey, MlDsa87Signer, MultisigMember, MultisigSigner, NewMultisigMember,
-    NewMultisigSigner, NewSigner, PolicyError, Secp256r1Signer, Signer, SignerKey, SignerPolicy,
-    SignerRole, SmartAccountInterface as _, SpendTrackerKey, SpendingLimit, SpendingTracker,
+    AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigMember,
+    MultisigSigner, PolicyError, Secp256r1Signer, Signer, SignerKey, SignerPolicy, SignerRole,
+    SmartAccountInterface as _, SpendTrackerKey, SpendingLimit, SpendingTracker,
     TokenTransferPolicy, WebauthnSigner,
 };
 use upgradeable::SmartAccountUpgradeableMigratable;
@@ -1754,7 +1754,7 @@ fn test_v2_policy_signers_keep_policy_and_spent_amount_after_upgrade() {
         }
         assert!(!stored_with_tag(&env, &contract_id, &key), "{name}");
 
-        client.update_signer(&as_new_signer(&env, &converted));
+        client.update_signer(&converted);
         assert!(stored_with_tag(&env, &contract_id, &key), "{name}");
         assert_eq!(client.get_signer(&key), converted, "{name}");
 
@@ -1763,7 +1763,7 @@ fn test_v2_policy_signers_keep_policy_and_spent_amount_after_upgrade() {
     }
 
     let added = Ed25519TestSigner::generate(SignerRole::Standard(None, 0));
-    client.add_signer(&added.new_signer(&env));
+    client.add_signer(&added.into_signer(&env));
     assert!(stored_with_tag(
         &env,
         &contract_id,
@@ -1967,10 +1967,7 @@ fn test_v2_external_validator_policy_signers_are_mapped_after_upgrade() {
             0,
         ),
     );
-    assert_eq!(
-        client.try_update_signer(&as_new_signer(&env, &replaced)),
-        Ok(Ok(()))
-    );
+    assert_eq!(client.try_update_signer(&replaced), Ok(Ok(())));
     assert_eq!(client.get_signer(&token_policy_key), replaced);
     assert!(stored_with_tag(&env, &contract_id, &token_policy_key));
     assert_eq!(spent(), Some(400));
@@ -2029,11 +2026,14 @@ fn test_untagged_entry_of_each_deployed_layout_is_converted_on_read() {
     let webauthn = WebauthnSigner::new(Bytes::from_array(&env, &[1; 8]), BytesN::random(&env));
     let multisig_member = ed25519();
     let multisig_id = BytesN::random(&env);
-    let untagged_multisig = NewMultisigSigner::new(
-        multisig_id.clone(),
-        vec![&env, NewMultisigMember::Ed25519(multisig_member.clone())],
-        1,
-    );
+    let untagged_multisig = FullKeyMultisigSigner {
+        id: multisig_id.clone(),
+        members: vec![
+            &env,
+            FullKeyMultisigMember::Ed25519(multisig_member.clone()),
+        ],
+        threshold: 1,
+    };
     let multisig = MultisigSigner::new(
         multisig_id,
         vec![&env, MultisigMember::Ed25519(multisig_member)],
@@ -2102,7 +2102,9 @@ fn test_untagged_entry_of_each_deployed_layout_is_converted_on_read() {
         ),
         (
             UntaggedSigner::MlDsa65(
-                MlDsa65PublicKey::new(ml_dsa65.public_key(&env)),
+                FullKeyMlDsa65Signer {
+                    public_key: ml_dsa65.public_key(&env),
+                },
                 role_ml_dsa,
             ),
             Signer::MlDsa65(
@@ -2112,7 +2114,9 @@ fn test_untagged_entry_of_each_deployed_layout_is_converted_on_read() {
         ),
         (
             UntaggedSigner::MlDsa87(
-                MlDsa87PublicKey::new(ml_dsa87.public_key(&env)),
+                FullKeyMlDsa87Signer {
+                    public_key: ml_dsa87.public_key(&env),
+                },
                 UntaggedSignerRole::Admin,
             ),
             ml_dsa87.into_signer(&env),
@@ -2274,33 +2278,9 @@ fn test_v3_ml_dsa_entries_authorize_update_and_revoke_after_upgrade() {
     let (member65_key, member65_proof) = member65.sign(&env, &payload);
     let (member87_key, member87_proof) = member87.sign(&env, &payload);
     let cases = [
+        (ml_dsa65.into_signer(&env), ml_dsa65.sign(&env, &payload).1),
+        (ml_dsa87.into_signer(&env), ml_dsa87.sign(&env, &payload).1),
         (
-            ml_dsa65.new_signer(&env),
-            ml_dsa65.into_signer(&env),
-            ml_dsa65.sign(&env, &payload).1,
-        ),
-        (
-            ml_dsa87.new_signer(&env),
-            ml_dsa87.into_signer(&env),
-            ml_dsa87.sign(&env, &payload).1,
-        ),
-        (
-            NewSigner::Multisig(
-                NewMultisigSigner::new(
-                    multisig_id.clone(),
-                    vec![
-                        &env,
-                        NewMultisigMember::MlDsa65(MlDsa65PublicKey::new(
-                            member65.public_key(&env),
-                        )),
-                        NewMultisigMember::MlDsa87(MlDsa87PublicKey::new(
-                            member87.public_key(&env),
-                        )),
-                    ],
-                    2,
-                ),
-                role(),
-            ),
             Signer::Multisig(
                 MultisigSigner::new(
                     multisig_id,
@@ -2321,7 +2301,7 @@ fn test_v3_ml_dsa_entries_authorize_update_and_revoke_after_upgrade() {
         ),
     ];
 
-    for (new_signer, signer, proof) in cases {
+    for (signer, proof) in cases {
         let key = SignerKey::from(signer.clone());
         let stored: Val = env.as_contract(&v3_id, || env.storage().persistent().get(&key).unwrap());
         assert!(has_version_tag(&env, &stored));
@@ -2339,7 +2319,7 @@ fn test_v3_ml_dsa_entries_authorize_update_and_revoke_after_upgrade() {
             ),
             Ok(())
         );
-        client.update_signer(&new_signer);
+        client.update_signer(&signer);
         let updated: Val = env.as_contract(&client.address, || {
             env.storage().persistent().get(&key).unwrap()
         });

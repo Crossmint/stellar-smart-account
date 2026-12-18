@@ -6,7 +6,7 @@ use soroban_sdk::{map, testutils::BytesN as _, vec, Address, BytesN, Vec};
 use crate::{
     account::SmartAccount,
     auth::proof::SignatureProofs,
-    tests::test_utils::{as_new_signer, setup, Ed25519TestSigner, TestSignerTrait as _},
+    tests::test_utils::{setup, Ed25519TestSigner, TestSignerTrait as _},
 };
 use smart_account_interfaces::SmartAccountError as Error;
 use smart_account_interfaces::{SignerKey, SignerRole};
@@ -98,7 +98,7 @@ fn test_add_multiple_admin_signers_success() {
     // Call add_signer as contract (auth mocked) to simulate admin operation
     env.mock_all_auths();
     let result = env.as_contract(&contract_id, || {
-        SmartAccount::add_signer(&env, as_new_signer(&env, &admin2_signer))
+        SmartAccount::add_signer(&env, admin2_signer.clone())
     });
 
     // Should succeed - this tests that the admin count arithmetic works correctly
@@ -109,7 +109,7 @@ fn test_add_multiple_admin_signers_success() {
     let admin3_signer = admin3.into_signer(&env);
 
     let result2 = env.as_contract(&contract_id, || {
-        SmartAccount::add_signer(&env, as_new_signer(&env, &admin3_signer))
+        SmartAccount::add_signer(&env, admin3_signer)
     });
 
     assert!(result2.is_ok(), "Adding third admin should also succeed");
@@ -135,7 +135,7 @@ fn test_admin_count_underflow_protection() {
 
     env.mock_all_auths();
     let result = env.as_contract(&contract_id, || {
-        SmartAccount::update_signer(&env, admin1_standard.new_signer(&env))
+        SmartAccount::update_signer(&env, admin1_standard.into_signer(&env))
     });
 
     assert!(
@@ -147,7 +147,7 @@ fn test_admin_count_underflow_protection() {
     let admin2_standard = Ed25519TestSigner(admin2.0, SignerRole::Standard(None, 0));
 
     let result2 = env.as_contract(&contract_id, || {
-        SmartAccount::update_signer(&env, admin2_standard.new_signer(&env))
+        SmartAccount::update_signer(&env, admin2_standard.into_signer(&env))
     });
 
     assert_eq!(

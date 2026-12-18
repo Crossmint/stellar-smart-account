@@ -1,7 +1,7 @@
 use crate::auth::core::authorizer::Authorizer;
 use crate::auth::permissions::PolicyCallback;
 use crate::auth::proof::SignatureProofs;
-use crate::auth::signers::{ml_dsa, SignatureVerifier};
+use crate::auth::signers::SignatureVerifier;
 use crate::config::{
     ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
     INSTANCE_TTL_THRESHOLD, MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_PLUGINS,
@@ -21,7 +21,7 @@ use initializable::{only_not_initialized, Initializable};
 use smart_account_interfaces::SmartAccountError;
 pub use smart_account_interfaces::SmartAccountInterface;
 use smart_account_interfaces::{
-    MultisigMember, MultisigSigner, NewSigner, Signer, SignerKey, SignerPolicy, SignerRole,
+    MultisigMember, MultisigSigner, Signer, SignerKey, SignerPolicy, SignerRole,
 };
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
@@ -113,7 +113,7 @@ impl SmartAccount {
 /// for all administrative operations on the smart account.
 #[contractimpl]
 impl SmartAccountInterface for SmartAccount {
-    fn __constructor(env: Env, signers: Vec<NewSigner>, plugins: Vec<Address>) {
+    fn __constructor(env: Env, signers: Vec<Signer>, plugins: Vec<Address>) {
         only_not_initialized!(&env);
         Self::extend_instance_ttl(&env);
 
@@ -152,15 +152,13 @@ impl SmartAccountInterface for SmartAccount {
         SmartAccount::initialize(&env).unwrap_or_else(|e| panic_with_error!(env, e));
     }
 
-    fn add_signer(env: &Env, new_signer: NewSigner) -> Result<(), SmartAccountError> {
+    fn add_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError> {
         Self::require_auth_if_initialized(env);
 
-        let signer = new_signer.to_signer(env);
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
         signer.validate_public_key()?;
-        ml_dsa::validate_new_signer(&new_signer)?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
@@ -190,15 +188,13 @@ impl SmartAccountInterface for SmartAccount {
         Ok(())
     }
 
-    fn update_signer(env: &Env, new_signer: NewSigner) -> Result<(), SmartAccountError> {
+    fn update_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError> {
         Self::require_auth_if_initialized(env);
 
-        let signer = new_signer.to_signer(env);
         if let Signer::Multisig(ref multisig, _) = signer {
             Self::validate_multisig(env, multisig)?;
         }
         signer.validate_public_key()?;
-        ml_dsa::validate_new_signer(&new_signer)?;
         Self::validate_signer_expiration(env, &signer)?;
 
         // Validate: Some(empty_vec) is not allowed — use None for no policies
