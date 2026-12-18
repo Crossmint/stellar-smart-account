@@ -16,6 +16,6 @@ pub use auth::types::{
 pub use error::SmartAccountError;
 pub use pausable_registry::{
     PausableRegistryClient, PausableRegistryError, PausableRegistryInterface, PauseConfig,
-    PauseSetup,
+    PauseScope, PauseSetup,
 };
 pub use plugin::{SmartAccountPlugin, SmartAccountPluginClient};
