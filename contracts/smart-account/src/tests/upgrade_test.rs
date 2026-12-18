@@ -1361,7 +1361,7 @@ fn upgrade_and_migrate_natively(env: &Env, contract_id: &Address, data: Migratio
 }
 
 #[test]
-fn test_new_account_starts_at_version_3() {
+fn test_new_account_starts_at_version_4() {
     let env = Env::default();
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let contract_id = env.register(
@@ -1374,7 +1374,7 @@ fn test_new_account_starts_at_version_3() {
 
     let version = env.as_contract(&contract_id, || get_contract_version(&env));
 
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[test]
@@ -1386,11 +1386,44 @@ fn test_migrate_v2_to_v3_completes_and_allows_next_upgrade() {
     upgrade_and_migrate_natively(&env, &contract_id, MigrationData::V2ToV3);
 
     let version = env.as_contract(&contract_id, || get_contract_version(&env));
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let wasm_hash = upload_v2_wasm(&env);
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, wasm_hash);
     });
+}
+
+#[test]
+fn test_migrate_accepts_only_the_step_for_the_stored_version() {
+    let accepted = || Ok(Ok(()));
+    let mismatch = || Err(Ok(Error::MigrationVersionMismatch.into()));
+    let cases = [
+        ("version 2, V2ToV3", 2, MigrationData::V2ToV3, accepted()),
+        ("version 3, V3ToV4", 3, MigrationData::V3ToV4, accepted()),
+        ("version 4, None", 4, MigrationData::None, accepted()),
+        ("version 3, None", 3, MigrationData::None, mismatch()),
+        ("version 3, V2ToV3", 3, MigrationData::V2ToV3, mismatch()),
+        ("version 2, V3ToV4", 2, MigrationData::V3ToV4, mismatch()),
+        ("version 4, V3ToV4", 4, MigrationData::V3ToV4, mismatch()),
+    ];
+    for (name, version, data, expected) in cases {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = register_account_at_version(&env, version);
+        env.as_contract(&contract_id, || upgradeable::enable_migration(&env));
+        let stored_after = if expected.is_ok() { 4 } else { version };
+
+        assert_eq!(
+            SmartAccountClient::new(&env, &contract_id).try_migrate(&data),
+            expected,
+            "{name}"
+        );
+        assert_eq!(
+            env.as_contract(&contract_id, || get_contract_version(&env)),
+            stored_after,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1422,7 +1455,7 @@ fn test_migrate_v1_to_v2_on_v2_account_rejected() {
 }
 
 #[test]
-fn test_migrate_v1_account_lands_on_version_3() {
+fn test_migrate_v1_account_lands_on_version_4() {
     let env = Env::default();
     env.mock_all_auths();
     let (contract_id, keypair) = deploy_v1_with_ed25519_admin(&env);
@@ -1453,7 +1486,7 @@ fn test_migrate_v1_account_lands_on_version_3() {
             SmartAccount::get_signer(&env, SignerKey::Ed25519(pk)),
         )
     });
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     assert!(matches!(signer, Ok(Signer::Ed25519(_, SignerRole::Admin))));
 }
 

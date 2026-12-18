@@ -19,7 +19,7 @@ A comprehensive smart contract system for Stellar/Soroban that provides enterpri
 - **🤖 AI Agent Ready**: Built for both human users and automated systems
 - **⚡ Soroban Native**: Leverages Stellar's smart contract platform capabilities
 - **🔄 Upgradeable**: Built-in contract upgrade support with permission controls
-- **🔀 Versioned Migrations**: Built-in migration system. v1 accounts migrate with `V1ToV2`, and v2 accounts with `V2ToV3`, which only sets the version. Both end at version 3. Signers stored by an older version are converted when they are read
+- **🔀 Versioned Migrations**: Built-in migration system. v1 accounts migrate with `V1ToV2`, v2 accounts with `V2ToV3`, and v3 accounts with `V3ToV4`. `V2ToV3` and `V3ToV4` only set the version. All end at version 4. Signers stored by an older version are converted when they are read
 
 ## 🏗️ Architecture
 

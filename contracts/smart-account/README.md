@@ -634,7 +634,7 @@ Key characteristics of Soroban contract upgrades:
 - **Contract address remains unchanged** - No proxy contracts needed
 - **State preservation** - Contract storage persists across upgrades
 - **Atomic operation** - Upgrade succeeds or fails completely
-- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3`. It sets the version to 3 and changes no signer data, and it is rejected on a version 3 account. Signers that v2 stored are converted on each read: a `TokenTransferPolicy` without a limit becomes `SpendingLimit::Unlimited`, one without an allowlist becomes `AllowedRecipients::Any`, and spent amounts are kept. A v2.0.0 `ExternalValidatorPolicy` is read as `SignerPolicy::ExternalPolicy` with the same address. Such a signer can be revoked and updated. Authorization through a policy contract that has the pre-v3 interface fails closed, until `update_signer` replaces the policy
+- **Migration** - After `upgrade`, call `migrate` with the step for the stored version: `MigrationData::V2ToV3` on a version 2 account, `MigrationData::V3ToV4` on a version 3 account. Each sets the version to 4 and changes no signer data, and `migrate` rejects any other step with `MigrationVersionMismatch`. Signers that v2 stored are converted on each read: a `TokenTransferPolicy` without a limit becomes `SpendingLimit::Unlimited`, one without an allowlist becomes `AllowedRecipients::Any`, and spent amounts are kept. A v2.0.0 `ExternalValidatorPolicy` is read as `SignerPolicy::ExternalPolicy` with the same address. Such a signer can be revoked and updated. Authorization through a policy contract that has the pre-v3 interface fails closed, until `update_signer` replaces the policy
 - **Event emission** - System events track old and new WASM references
 
 ### Permission Requirements
@@ -704,7 +704,7 @@ sequenceDiagram
    - ML-DSA signers cannot authenticate under a WASM that predates them. A multisig with an ML-DSA member can authenticate there only with members stored before its first ML-DSA member.
    - v3.0.0 cannot read a `V4` entry: a signer with an ML-DSA key that was added or updated after the upgrade. Such a signer cannot authorize under v3.0.0. Signers without ML-DSA keys are stored in the v3.0.0 layout and keep working.
    - Under a WASM that knows only `ExternalValidatorPolicy` (v2.0.0), Standard signers with an `ExternalPolicy` entry cannot be revoked or updated. They fail authorization whenever that entry is evaluated.
-   - A rollback to a WASM that has the pending-migration guard but does not accept stored version 3 in `migrate()` is permanent.
+   - A rollback to a WASM that has the pending-migration guard but does not accept the stored version in `migrate()` is permanent. This includes every rollback from version 4 to v3.0.0: v3.0.0 completes a migration only at stored version 3, so each later `upgrade()` fails with `MigrationAlreadyPending`.
    - A rollback to a WASM without that guard (such as v2.0.0) is recoverable only while the account keeps at least one Admin that can still authenticate under that WASM.
 
 ### Integration with Factory Contract
