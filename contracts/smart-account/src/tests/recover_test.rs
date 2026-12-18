@@ -456,7 +456,8 @@ fn test_recovery_ends_every_pause_that_covers_the_wallet_when_it_lands() {
     setup.pause(PauseScope::Wallet);
     let other_wallet = Address::generate(env);
     env.mock_all_auths();
-    PausableRegistryClient::new(env, &setup.registry).pause_wallet(&other_wallet);
+    PausableRegistryClient::new(env, &setup.registry)
+        .pause(&smart_account_interfaces::PauseScope::Wallet(other_wallet));
     setup.pause(PauseScope::Global);
     let op = RecoveryOp::RotateSigners(vec![env, setup.owner.into_signer(env)]);
 

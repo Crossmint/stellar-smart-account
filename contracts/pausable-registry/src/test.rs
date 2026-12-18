@@ -2,7 +2,9 @@
 
 extern crate std;
 
-use smart_account_interfaces::{Ed25519Signer, PausableRegistryError, Signer, SignerRole};
+use smart_account_interfaces::{
+    Ed25519Signer, PausableRegistryError, PauseScope, Signer, SignerRole,
+};
 use soroban_sdk::{
     testutils::{
         storage::{Instance as _, Persistent as _},
@@ -14,9 +16,9 @@ use soroban_sdk::{
 };
 
 use crate::{
-    GlobalPauseSetEvent, PausableRegistry, PausableRegistryClient, PauseKey, ProjectPauseSetEvent,
-    VersionPauseSetEvent, WalletPauseSetEvent, WalletUnpausedSelfEvent,
-    PERSISTENT_EXTEND_TO as EXTEND_TO, PERSISTENT_TTL_THRESHOLD as TTL_THRESHOLD,
+    PausableRegistry, PausableRegistryClient, PauseKey, PausedEvent, UnpausedEvent,
+    WalletUnpausedSelfEvent, PERSISTENT_EXTEND_TO as EXTEND_TO,
+    PERSISTENT_TTL_THRESHOLD as TTL_THRESHOLD,
 };
 
 const WALLET_WASM: &[u8] = include_bytes!("../../smart-account/testdata/smart_account_v3.wasm");
@@ -99,79 +101,39 @@ impl Fixture {
     /// The function, the arguments and the event of one setter call.
     fn call_of(&self, write: Write) -> (&'static str, Vec<Val>, ContractEvent) {
         let env = &self.env;
-        let project = |project_key_hash: &BytesN<32>, paused: bool| {
-            let event = ProjectPauseSetEvent {
-                project_key_hash: project_key_hash.clone(),
+        let (scope, paused) = match write {
+            Global(paused) => (PauseScope::Global, paused),
+            Project(paused) => (PauseScope::Project(self.project_key_hash.clone()), paused),
+            OtherProject(paused) => (
+                PauseScope::Project(self.other_project_key_hash.clone()),
                 paused,
-            };
-            (
-                if paused {
-                    "pause_project"
-                } else {
-                    "unpause_project"
-                },
-                (project_key_hash.clone(),).into_val(env),
-                event.to_xdr(env, &self.registry),
-            )
-        };
-        let wallet = |wallet: &Address, paused: bool| {
-            let event = WalletPauseSetEvent {
-                wallet: wallet.clone(),
-                paused,
-            };
-            (
-                if paused {
-                    "pause_wallet"
-                } else {
-                    "unpause_wallet"
-                },
-                (wallet.clone(),).into_val(env),
-                event.to_xdr(env, &self.registry),
-            )
-        };
-        let version = |wasm_hash: &BytesN<32>, paused: bool| {
-            let event = VersionPauseSetEvent {
-                wasm_hash: wasm_hash.clone(),
-                paused,
-            };
-            (
-                if paused {
-                    "pause_version"
-                } else {
-                    "unpause_version"
-                },
-                (wasm_hash.clone(),).into_val(env),
-                event.to_xdr(env, &self.registry),
-            )
-        };
-        match write {
-            Global(paused) => (
-                if paused {
-                    "pause_global"
-                } else {
-                    "unpause_global"
-                },
-                Vec::new(env),
-                GlobalPauseSetEvent { paused }.to_xdr(env, &self.registry),
             ),
-            Project(paused) => project(&self.project_key_hash, paused),
-            OtherProject(paused) => project(&self.other_project_key_hash, paused),
-            Wallet(paused) => wallet(&self.wallet, paused),
-            OtherWallet(paused) => wallet(&self.other_wallet, paused),
-            Version(paused) => version(&self.wasm_hash, paused),
-            OtherVersion(paused) => version(&self.other_wasm_hash, paused),
+            Wallet(paused) => (PauseScope::Wallet(self.wallet.clone()), paused),
+            OtherWallet(paused) => (PauseScope::Wallet(self.other_wallet.clone()), paused),
+            Version(paused) => (PauseScope::Version(self.wasm_hash.clone()), paused),
+            OtherVersion(paused) => (PauseScope::Version(self.other_wasm_hash.clone()), paused),
             UnpauseSelf => {
-                let pause_nonce = self.client().pause_nonce();
                 let event = WalletUnpausedSelfEvent {
                     wallet: self.wallet.clone(),
-                    unpause_nonce: pause_nonce,
+                    unpause_nonce: self.client().pause_nonce(),
                 };
-                (
+                return (
                     "unpause_self",
                     self.unpause_self_args(&self.wallet),
                     event.to_xdr(env, &self.registry),
-                )
+                );
             }
+        };
+        let args = (scope.clone(),).into_val(env);
+        if paused {
+            let event = PausedEvent {
+                scope,
+                pause_nonce: self.client().pause_nonce() + 1,
+            };
+            ("pause", args, event.to_xdr(env, &self.registry))
+        } else {
+            let event = UnpausedEvent { scope };
+            ("unpause", args, event.to_xdr(env, &self.registry))
         }
     }
 
@@ -400,7 +362,7 @@ fn test_is_paused_reads_the_same_entries_paused_or_not() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_pause_nonce_goes_up_by_one_on_each_global_project_or_wallet_pause() {
+fn test_pause_nonce_goes_up_by_one_on_each_pause() {
     let cases: &[(&[Write], u64)] = &[
         (&[], 0),
         (&[Global(true)], 1),
@@ -409,8 +371,8 @@ fn test_pause_nonce_goes_up_by_one_on_each_global_project_or_wallet_pause() {
         (&[Wallet(true), Project(true), Global(true)], 3),
         (&[Project(true), Project(true)], 2),
         (&[Global(true), Global(false)], 1),
-        (&[Version(true)], 0),
-        (&[Global(true), Version(true), OtherWallet(true)], 2),
+        (&[Version(true)], 1),
+        (&[Global(true), Version(true), OtherWallet(true)], 3),
     ];
 
     for (writes, expected) in cases {
@@ -584,12 +546,12 @@ fn test_unpause_self_under_a_version_pause_alone_leaves_the_wallet_paused() {
     let result = fixture.try_unpause_self(Some(&fixture.wallet));
 
     assert_eq!(result, Ok(()));
-    assert_eq!(fixture.client().unpause_nonce(&fixture.wallet), 1);
+    // The version pause took pause nonce 2.
+    assert_eq!(fixture.client().unpause_nonce(&fixture.wallet), 2);
     assert!(fixture.paused());
 }
 
-/// The pauser account has its own calls for this: `unpause_global`,
-/// `unpause_project`, `unpause_wallet`.
+/// The pauser account has its own call for this: `unpause`.
 #[test]
 fn test_unpause_self_not_approved_by_the_wallet_is_refused() {
     let fixture = Fixture::new();
@@ -616,10 +578,10 @@ impl Fixture {
     /// Ledgers left for the registry instance and for each pause entry.
     fn ttls(&self) -> (u32, [u32; 5]) {
         let keys = [
-            PauseKey::Global,
-            PauseKey::Project(self.project_key_hash.clone()),
-            PauseKey::Wallet(self.wallet.clone()),
-            PauseKey::Version(self.wasm_hash.clone()),
+            PauseKey::Pause(PauseScope::Global),
+            PauseKey::Pause(PauseScope::Project(self.project_key_hash.clone())),
+            PauseKey::Pause(PauseScope::Wallet(self.wallet.clone())),
+            PauseKey::Pause(PauseScope::Version(self.wasm_hash.clone())),
             PauseKey::UnpauseNonce(self.wallet.clone()),
         ];
         self.env.as_contract(&self.registry, || {

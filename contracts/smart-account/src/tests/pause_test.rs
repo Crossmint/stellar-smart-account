@@ -9,7 +9,8 @@ use std::string::{String, ToString};
 
 use pausable_registry::PausableRegistry;
 use smart_account_interfaces::{
-    PausableRegistryClient, PauseConfig, PauseSetup, RecoveryOp, SignerRole, SmartAccountClient,
+    PausableRegistryClient, PauseConfig, PauseScope as Scope, PauseSetup, RecoveryOp, SignerRole,
+    SmartAccountClient,
 };
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
@@ -32,6 +33,7 @@ use crate::{
     tests::upgrade_test::{v2, v3},
 };
 
+/// Which scope of the setup's own wallet a test pauses.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PauseScope {
     Global,
@@ -153,12 +155,12 @@ impl Setup {
     pub(super) fn pause(&self, scope: PauseScope) {
         self.env.mock_all_auths();
         let registry = PausableRegistryClient::new(&self.env, &self.registry);
-        match scope {
-            PauseScope::Global => registry.pause_global(),
-            PauseScope::Project => registry.pause_project(&self.config.project_key_hash),
-            PauseScope::Wallet => registry.pause_wallet(&self.wallet),
-            PauseScope::Version => registry.pause_version(&self.wasm_hash()),
-        }
+        registry.pause(&match scope {
+            PauseScope::Global => Scope::Global,
+            PauseScope::Project => Scope::Project(self.config.project_key_hash.clone()),
+            PauseScope::Wallet => Scope::Wallet(self.wallet.clone()),
+            PauseScope::Version => Scope::Version(self.wasm_hash()),
+        });
     }
 
     /// The hash of the code the wallet runs, as the registry reads it.
@@ -430,7 +432,8 @@ fn test_wallet_on_other_code_is_not_covered_by_the_version_pause() {
     let setup = Setup::new();
     let other_wasm_hash = BytesN::random(&setup.env);
     setup.env.mock_all_auths();
-    PausableRegistryClient::new(&setup.env, &setup.registry).pause_version(&other_wasm_hash);
+    PausableRegistryClient::new(&setup.env, &setup.registry)
+        .pause(&Scope::Version(other_wasm_hash));
 
     let result = setup.call(
         Credentials::AddressV2,
@@ -475,7 +478,7 @@ fn test_new_wallet_has_unpause_nonce_0_and_is_covered_by_an_earlier_pause() {
     let pauser = register_pauser_account(&env, &pauser_key);
     let registry = register_registry(&env, &pauser);
     env.mock_all_auths();
-    PausableRegistryClient::new(&env, &registry).pause_global();
+    PausableRegistryClient::new(&env, &registry).pause(&Scope::Global);
 
     let setup = Setup::build_in(
         env,
