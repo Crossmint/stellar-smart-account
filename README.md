@@ -170,6 +170,9 @@ cargo test
 # Run with coverage
 cargo install cargo-tarpaulin
 cargo tarpaulin --out Html
+
+# Check that every line of the safety switch files is covered
+cargo tarpaulin --config tarpaulin-safety-switch.toml
 ```
 
 ## 💾 Soroban Storage Strategy and Costs
