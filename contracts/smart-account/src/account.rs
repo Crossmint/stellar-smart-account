@@ -24,7 +24,8 @@ use initializable::{only_not_initialized, Initializable};
 use smart_account_interfaces::SmartAccountError;
 pub use smart_account_interfaces::SmartAccountInterface;
 use smart_account_interfaces::{
-    MultisigMember, MultisigSigner, PauseConfig, Signer, SignerKey, SignerPolicy, SignerRole,
+    MultisigMember, MultisigSigner, PauseConfig, PauseSetup, RecoveryOp, Signer, SignerKey,
+    SignerPolicy, SignerRole,
 };
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
@@ -72,14 +73,7 @@ impl SmartAccountUpgradeableMigratableInternal for SmartAccount {
 impl SmartAccountUpgradeableMigratable for SmartAccount {
     fn upgrade(e: &Env, new_wasm_hash: BytesN<32>) {
         Self::_require_auth_upgrade(e);
-        upgradeable::ensure_no_pending_migration(e);
-        upgradeable::enable_migration(e);
-        UpgradeStartedEvent {
-            contract: e.current_contract_address(),
-        }
-        .publish(e);
-        e.deployer()
-            .update_current_contract(ContractExecutable::Wasm(new_wasm_hash));
+        Self::start_upgrade(e, new_wasm_hash);
     }
 
     fn migrate(e: &Env, migration_data: MigrationData) {
@@ -120,7 +114,7 @@ impl SmartAccountInterface for SmartAccount {
         env: Env,
         signers: Vec<Signer>,
         plugins: Vec<Address>,
-        pause_config: Option<PauseConfig>,
+        pause_setup: PauseSetup,
     ) {
         only_not_initialized!(&env);
         Self::extend_instance_ttl(&env);
@@ -151,7 +145,7 @@ impl SmartAccountInterface for SmartAccount {
                 .unwrap_or_else(|e| panic_with_error!(env, e));
         }
 
-        if let Some(config) = pause_config {
+        if let PauseSetup::Pausable(config) = pause_setup {
             store_pause_config(&env, &config).unwrap_or_else(|e| panic_with_error!(env, e));
         }
 
@@ -305,24 +299,25 @@ impl SmartAccountInterface for SmartAccount {
         load_pause_config(env)
     }
 
-    fn rotate_signers(env: &Env, new_signers: Vec<Signer>) -> Result<(), SmartAccountError> {
+    fn recover(env: &Env, op: RecoveryOp) -> Result<(), SmartAccountError> {
         env.current_contract_address().require_auth();
 
-        if !new_signers.iter().any(|s| s.role() == SignerRole::Admin) {
-            return Err(SmartAccountError::InsufficientPermissionsOnCreation);
+        let (new_signers, new_wasm_hash) = match op {
+            RecoveryOp::RotateSigners(signers) => (Some(signers), None),
+            RecoveryOp::Upgrade(wasm_hash) => (None, Some(wasm_hash)),
+            RecoveryOp::RotateSignersAndUpgrade(signers, wasm_hash) => {
+                (Some(signers), Some(wasm_hash))
+            }
+        };
+        if let Some(new_signers) = new_signers {
+            Self::rotate_signers(env, &new_signers)?;
         }
-        let signer_generation = Self::bump_signer_generation(env)?;
-        for signer in new_signers.iter() {
-            Self::store_new_signer(env, signer)?;
+        // The registry reads the Wasm hash the wallet runs, so the pause ends
+        // before the upgrade changes it.
+        pause::unpause(env)?;
+        if let Some(new_wasm_hash) = new_wasm_hash {
+            Self::start_upgrade(env, new_wasm_hash);
         }
-
-        SignersRotatedEvent { signer_generation }.publish(env);
-        Ok(())
-    }
-
-    fn unpause(env: &Env, expected_pause_nonce: u64) -> Result<(), SmartAccountError> {
-        env.current_contract_address().require_auth();
-        pause::unpause(env, expected_pause_nonce)?;
         Ok(())
     }
 
@@ -336,6 +331,29 @@ impl SmartAccountInterface for SmartAccount {
 // ============================================================================
 
 impl SmartAccount {
+    fn start_upgrade(env: &Env, new_wasm_hash: BytesN<32>) {
+        upgradeable::ensure_no_pending_migration(env);
+        upgradeable::enable_migration(env);
+        UpgradeStartedEvent {
+            contract: env.current_contract_address(),
+        }
+        .publish(env);
+        env.deployer()
+            .update_current_contract(ContractExecutable::Wasm(new_wasm_hash));
+    }
+
+    fn rotate_signers(env: &Env, new_signers: &Vec<Signer>) -> Result<(), SmartAccountError> {
+        if !new_signers.iter().any(|s| s.role() == SignerRole::Admin) {
+            return Err(SmartAccountError::InsufficientPermissionsOnCreation);
+        }
+        let signer_generation = Self::bump_signer_generation(env)?;
+        for signer in new_signers.iter() {
+            Self::store_new_signer(env, signer)?;
+        }
+        SignersRotatedEvent { signer_generation }.publish(env);
+        Ok(())
+    }
+
     /// Puts every stored signer out of reach. Private: the caller must store an
     /// admin under the new generation in the same call.
     fn bump_signer_generation(env: &Env) -> Result<u32, SmartAccountError> {
@@ -704,7 +722,7 @@ impl CustomAccountInterface for SmartAccount {
     ) -> Result<(), Error> {
         Self::extend_instance_ttl(&env);
         Authorizer::check(&env, signature_payload, &auth_payloads, &auth_contexts)?;
-        Authorizer::require_pause_cosigner(&env)?;
+        Authorizer::require_recovery_if_paused(&env, &auth_contexts)?;
         Authorizer::call_plugins_on_auth(&env, &auth_contexts)?;
         Ok(())
     }

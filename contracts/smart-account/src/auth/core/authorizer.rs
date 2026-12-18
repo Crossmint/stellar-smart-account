@@ -5,7 +5,7 @@ use crate::auth::signers::SignatureVerifier as _;
 use crate::config::{ADMIN_COUNT_KEY, PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY};
 use crate::error::Error;
 use crate::events::PluginAuthFailedEvent;
-use crate::pause::load_pause_config;
+use crate::pause::{is_recover_call, load_pause_config};
 use crate::stored_signer::{load_signer, signer_storage_key};
 use smart_account_interfaces::{PausableRegistryClient, SmartAccountPluginClient};
 use smart_account_interfaces::{SignerKey, SignerRole};
@@ -78,9 +78,13 @@ impl Authorizer {
         Err(Error::InsufficientPermissions)
     }
 
-    /// While the registry reports the wallet paused, the pauser account must
-    /// approve the same payload as a delegate of this auth entry.
-    pub fn require_pause_cosigner(env: &Env) -> Result<(), Error> {
+    /// While the registry reports the wallet paused, the wallet authorizes only
+    /// its own `recover`, and the pauser account must approve the same payload as
+    /// a delegate of this auth entry.
+    pub fn require_recovery_if_paused(
+        env: &Env,
+        auth_contexts: &Vec<Context>,
+    ) -> Result<(), Error> {
         let Some(config) = load_pause_config(env) else {
             return Ok(());
         };
@@ -88,6 +92,9 @@ impl Authorizer {
         let wallet = env.current_contract_address();
         if !registry.is_paused(&wallet, &config.project_key_hash) {
             return Ok(());
+        }
+        if !is_recover_call(env, auth_contexts) {
+            return Err(Error::WalletPaused);
         }
         // Read on every paused check, so a transfer of the registry to a new
         // pauser account reaches every wallet at once.

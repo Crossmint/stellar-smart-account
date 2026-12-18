@@ -1,9 +1,21 @@
-use soroban_sdk::contractclient;
-use soroban_sdk::{Address, Env, Vec};
+use soroban_sdk::{contractclient, contracttype};
+use soroban_sdk::{Address, BytesN, Env, Vec};
 
 use crate::auth::types::{Signer, SignerKey};
 use crate::error::SmartAccountError;
-use crate::pausable_registry::PauseConfig;
+use crate::pausable_registry::{PauseConfig, PauseSetup};
+
+/// What a paused wallet may do, with the pauser account's co-signature.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecoveryOp {
+    /// Blocks every signer the wallet has and stores the given signers under a
+    /// new signer generation. Needs at least one admin among them.
+    RotateSigners(Vec<Signer>),
+    /// Starts an upgrade to the given Wasm hash. `migrate` completes it.
+    Upgrade(BytesN<32>),
+    RotateSignersAndUpgrade(Vec<Signer>, BytesN<32>),
+}
 
 /// Public API of the Smart Account contract.
 ///
@@ -11,12 +23,12 @@ use crate::pausable_registry::PauseConfig;
 #[contractclient(name = "SmartAccountClient")]
 pub trait SmartAccountInterface {
     /// Initializes the contract with the given signers and plugins, and the pause
-    /// registry the wallet asks on every operation (`None` skips the check).
+    /// registry the wallet asks on every operation (`NotPausable` skips the check).
     fn __constructor(
         env: Env,
         signers: Vec<Signer>,
         plugins: Vec<Address>,
-        pause_config: Option<PauseConfig>,
+        pause_setup: PauseSetup,
     );
     /// Adds a new signer to the account.
     fn add_signer(env: &Env, signer: Signer) -> Result<(), SmartAccountError>;
@@ -37,14 +49,10 @@ pub trait SmartAccountInterface {
     /// Gets the pause registry and project key, written once at creation or migration.
     fn get_pause_config(env: &Env) -> Option<PauseConfig>;
 
-    /// Blocks every signer the wallet has and stores `new_signers` under a new
-    /// signer generation. Needs at least one admin in `new_signers`.
-    fn rotate_signers(env: &Env, new_signers: Vec<Signer>) -> Result<(), SmartAccountError>;
-
-    /// Ends every pause that covers the wallet now, by calling `unpause_self` on
-    /// its registry. Fails when the wallet is not paused, or when the registry's
-    /// pause nonce is not `expected_pause_nonce`.
-    fn unpause(env: &Env, expected_pause_nonce: u64) -> Result<(), SmartAccountError>;
+    /// Runs `op` and ends every pause that covers the wallet now, by calling
+    /// `unpause_self` on its registry. Fails when the wallet is not paused. While
+    /// the wallet is paused, this is the only call it authorizes.
+    fn recover(env: &Env, op: RecoveryOp) -> Result<(), SmartAccountError>;
 
     /// The number of signer rotations the wallet has had.
     fn get_signer_generation(env: &Env) -> u32;

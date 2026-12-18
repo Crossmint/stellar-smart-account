@@ -100,15 +100,21 @@ impl PausableRegistry {
         Self::write(env, key, &nonce);
     }
 
-    fn remove(env: &Env, key: &PauseKey) {
-        env.storage().persistent().remove(key);
+    /// Removes the pause stored under `key`. Fails when there is none.
+    fn remove(env: &Env, key: &PauseKey) -> Result<(), PausableRegistryError> {
+        let storage = env.storage().persistent();
+        if !storage.has(key) {
+            return Err(PausableRegistryError::NotPaused);
+        }
+        storage.remove(key);
+        Ok(())
     }
 }
 
 #[contractimpl]
 impl PausableRegistryInterface for PausableRegistry {
-    fn __constructor(env: Env, pauser_account: Address) {
-        ownable::set_owner(&env, &pauser_account);
+    fn __constructor(env: &Env, pauser_account: Address) {
+        ownable::set_owner(env, &pauser_account);
     }
 
     #[only_owner]
@@ -119,10 +125,11 @@ impl PausableRegistryInterface for PausableRegistry {
     }
 
     #[only_owner]
-    fn unpause_global(env: &Env) {
+    fn unpause_global(env: &Env) -> Result<(), PausableRegistryError> {
         Self::extend_instance_ttl(env);
-        Self::remove(env, &PauseKey::Global);
+        Self::remove(env, &PauseKey::Global)?;
         GlobalPauseSetEvent { paused: false }.publish(env);
+        Ok(())
     }
 
     #[only_owner]
@@ -137,14 +144,18 @@ impl PausableRegistryInterface for PausableRegistry {
     }
 
     #[only_owner]
-    fn unpause_project(env: &Env, project_key_hash: BytesN<32>) {
+    fn unpause_project(
+        env: &Env,
+        project_key_hash: BytesN<32>,
+    ) -> Result<(), PausableRegistryError> {
         Self::extend_instance_ttl(env);
-        Self::remove(env, &PauseKey::Project(project_key_hash.clone()));
+        Self::remove(env, &PauseKey::Project(project_key_hash.clone()))?;
         ProjectPauseSetEvent {
             project_key_hash,
             paused: false,
         }
         .publish(env);
+        Ok(())
     }
 
     #[only_owner]
@@ -159,14 +170,15 @@ impl PausableRegistryInterface for PausableRegistry {
     }
 
     #[only_owner]
-    fn unpause_version(env: &Env, wasm_hash: BytesN<32>) {
+    fn unpause_version(env: &Env, wasm_hash: BytesN<32>) -> Result<(), PausableRegistryError> {
         Self::extend_instance_ttl(env);
-        Self::remove(env, &PauseKey::Version(wasm_hash.clone()));
+        Self::remove(env, &PauseKey::Version(wasm_hash.clone()))?;
         VersionPauseSetEvent {
             wasm_hash,
             paused: false,
         }
         .publish(env);
+        Ok(())
     }
 
     #[only_owner]
@@ -181,14 +193,15 @@ impl PausableRegistryInterface for PausableRegistry {
     }
 
     #[only_owner]
-    fn unpause_wallet(env: &Env, wallet: Address) {
+    fn unpause_wallet(env: &Env, wallet: Address) -> Result<(), PausableRegistryError> {
         Self::extend_instance_ttl(env);
-        Self::remove(env, &PauseKey::Wallet(wallet.clone()));
+        Self::remove(env, &PauseKey::Wallet(wallet.clone()))?;
         WalletPauseSetEvent {
             wallet,
             paused: false,
         }
         .publish(env);
+        Ok(())
     }
 
     fn transfer_ownership(env: &Env, new_pauser_account: Address, live_until_ledger: u32) {
@@ -233,16 +246,12 @@ impl PausableRegistryInterface for PausableRegistry {
         env: &Env,
         wallet: Address,
         project_key_hash: BytesN<32>,
-        expected_pause_nonce: u64,
     ) -> Result<(), PausableRegistryError> {
         wallet.require_auth();
         if !Self::is_paused(env, wallet.clone(), project_key_hash) {
             return Err(PausableRegistryError::WalletNotPaused);
         }
         let pause_nonce = Self::nonce_of_pause(env, &PauseKey::PauseNonce);
-        if pause_nonce != expected_pause_nonce {
-            return Err(PausableRegistryError::PauseNonceChanged);
-        }
         Self::write(env, &PauseKey::UnpauseNonce(wallet.clone()), &pause_nonce);
         WalletUnpausedSelfEvent {
             wallet,

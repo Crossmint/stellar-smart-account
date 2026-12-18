@@ -9,12 +9,21 @@ pub struct PauseConfig {
     pub project_key_hash: BytesN<32>,
 }
 
+/// The constructor argument that says whether the wallet asks a pause registry.
+/// An explicit choice: a value that is neither variant fails the constructor.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PauseSetup {
+    NotPausable,
+    Pausable(PauseConfig),
+}
+
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum PausableRegistryError {
     WalletNotPaused = 123,
-    PauseNonceChanged = 124,
+    NotPaused = 124,
 }
 
 /// Pause state that version 4 wallets read on every operation. The pauser account
@@ -25,19 +34,23 @@ pub enum PausableRegistryError {
 /// a nonce above the wallet's `unpause_nonce`, which the registry stores too.
 #[contractclient(name = "PausableRegistryClient")]
 pub trait PausableRegistryInterface {
-    fn __constructor(env: Env, pauser_account: Address);
+    fn __constructor(env: &Env, pauser_account: Address);
 
     fn pause_global(env: &Env);
-    fn unpause_global(env: &Env);
+    /// The four unpause functions fail when the pause they end does not exist.
+    fn unpause_global(env: &Env) -> Result<(), PausableRegistryError>;
     /// `project_key_hash` is the value the project's wallets store; the registry
     /// never sees the project id.
     fn pause_project(env: &Env, project_key_hash: BytesN<32>);
-    fn unpause_project(env: &Env, project_key_hash: BytesN<32>);
+    fn unpause_project(
+        env: &Env,
+        project_key_hash: BytesN<32>,
+    ) -> Result<(), PausableRegistryError>;
     /// Covers every wallet that runs `wasm_hash`, whatever its `unpause_nonce`.
     fn pause_version(env: &Env, wasm_hash: BytesN<32>);
-    fn unpause_version(env: &Env, wasm_hash: BytesN<32>);
+    fn unpause_version(env: &Env, wasm_hash: BytesN<32>) -> Result<(), PausableRegistryError>;
     fn pause_wallet(env: &Env, wallet: Address);
-    fn unpause_wallet(env: &Env, wallet: Address);
+    fn unpause_wallet(env: &Env, wallet: Address) -> Result<(), PausableRegistryError>;
 
     /// The pauser account changes only when `new_pauser_account` accepts, which it
     /// can do until `live_until_ledger`.
@@ -52,17 +65,15 @@ pub trait PausableRegistryInterface {
     fn is_paused(env: &Env, wallet: Address, project_key_hash: BytesN<32>) -> bool;
 
     /// Ends every pause that covers `wallet` now: its `unpause_nonce` becomes the
-    /// pause nonce. Needs the wallet's authorization, which a paused version 4
-    /// wallet gives only with the pauser account's co-signature. Fails when the
-    /// wallet is not paused, or when the pause nonce is not `expected_pause_nonce`.
+    /// pause nonce. Needs the wallet's authorization and fails when the wallet is
+    /// not paused.
     ///
-    /// The wallet's `__check_auth` reads this registry, and Soroban forbids
-    /// re-entry. So the call comes from the wallet itself (its `unpause`), or from
-    /// a call tree that the wallet authorized at its root, such as a multicall.
+    /// A version 4 wallet calls this from its `recover`, as the direct caller. A
+    /// paused version 4 wallet authorizes no other call, so it cannot approve
+    /// this one from any other call tree.
     fn unpause_self(
         env: &Env,
         wallet: Address,
         project_key_hash: BytesN<32>,
-        expected_pause_nonce: u64,
     ) -> Result<(), PausableRegistryError>;
 }

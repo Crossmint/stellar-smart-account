@@ -6,7 +6,7 @@ pub mod error;
 pub mod pausable_registry;
 pub mod plugin;
 
-pub use account::{SmartAccountClient, SmartAccountInterface};
+pub use account::{RecoveryOp, SmartAccountClient, SmartAccountInterface};
 pub use auth::policy::interface::{PolicyError, SmartAccountPolicy, SmartAccountPolicyClient};
 pub use auth::types::{
     AllowedRecipients, Ed25519Signer, ExternalPolicy, MlDsa65Signer, MlDsa87Signer, MultisigMember,
@@ -16,5 +16,6 @@ pub use auth::types::{
 pub use error::SmartAccountError;
 pub use pausable_registry::{
     PausableRegistryClient, PausableRegistryError, PausableRegistryInterface, PauseConfig,
+    PauseSetup,
 };
 pub use plugin::{SmartAccountPlugin, SmartAccountPluginClient};

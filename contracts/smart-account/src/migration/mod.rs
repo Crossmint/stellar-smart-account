@@ -22,6 +22,10 @@ pub enum MigrationData {
     V2ToV3,
     V2ToV4(PauseConfig),
     V3ToV4(PauseConfig),
+    /// Gives a pause config to a version 4 wallet that has none: one created
+    /// without it, or one migrated with `V1ToV2` or `V2ToV3`. Fails when the
+    /// wallet has a pause config.
+    AddPauseConfig(PauseConfig),
     /// Completes an upgrade that keeps the stored version. Changes no data.
     None,
 }
@@ -53,7 +57,9 @@ pub fn run_migration(env: &Env, data: &MigrationData) {
     let result = match (version, data) {
         (1, MigrationData::V1ToV2(v1_data)) => migrate_v1_to_v2(env, v1_data),
         (2, MigrationData::V2ToV3) => Ok(()),
-        (2, MigrationData::V2ToV4(config)) | (3, MigrationData::V3ToV4(config)) => {
+        (2, MigrationData::V2ToV4(config))
+        | (3, MigrationData::V3ToV4(config))
+        | (CURRENT_CONTRACT_VERSION, MigrationData::AddPauseConfig(config)) => {
             store_pause_config(env, config)
         }
         (CURRENT_CONTRACT_VERSION, MigrationData::None) => Ok(()),
