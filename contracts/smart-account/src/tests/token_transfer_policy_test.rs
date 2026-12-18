@@ -1,3 +1,4 @@
+use smart_account_interfaces::PauseConfig;
 use soroban_sdk::auth::{Context, ContractContext};
 use soroban_sdk::testutils::{Address as _, BytesN as _, Ledger as _};
 use soroban_sdk::{map, vec, Address, BytesN, Env, IntoVal, Vec};
@@ -50,6 +51,7 @@ fn setup_account_with_policy(
         (
             vec![env, admin_signer, standard_signer.into_signer(env)],
             Vec::<Address>::new(env),
+            None::<PauseConfig>,
         ),
     );
     (contract_id, standard_signer)
@@ -480,6 +482,7 @@ fn test_on_revoke_cleans_up_tracker() {
         (
             vec![&env, admin_signer, standard_signer_val.clone()],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -603,6 +606,7 @@ fn setup_account_with_policies(
         (
             vec![env, admin_signer, standard_signer.into_signer(env)],
             Vec::<Address>::new(env),
+            None::<PauseConfig>,
         ),
     );
     (contract_id, standard_signer)
@@ -702,6 +706,7 @@ fn test_standard_none_signer_can_do_non_admin_operations() {
         (
             vec![&env, admin_signer, standard_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -831,6 +836,7 @@ fn test_standard_some_empty_vec_rejected() {
         (
             vec![&env, admin_signer, standard_signer.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 }

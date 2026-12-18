@@ -49,6 +49,18 @@ impl From<Signer> for SignerRevokedEvent {
     }
 }
 
+#[contractevent(topics = ["signer", "retired"], data_format = "single-value")]
+#[derive(Clone)]
+pub struct SignersRetiredEvent {
+    pub generation: u32,
+}
+
+#[contractevent(topics = ["pause", "recovered"], data_format = "single-value")]
+#[derive(Clone)]
+pub struct WalletRecoveredEvent {
+    pub recovered_nonce: u64,
+}
+
 #[contractevent(topics = ["plugin", "installed"])]
 #[derive(Clone)]
 pub struct PluginInstalledEvent {

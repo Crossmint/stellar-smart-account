@@ -3,6 +3,7 @@
 pub mod account;
 pub mod auth;
 pub mod error;
+pub mod pause;
 pub mod plugin;
 
 pub use account::{SmartAccountClient, SmartAccountInterface};
@@ -13,4 +14,8 @@ pub use auth::types::{
     SpendingLimit, SpendingTracker, TokenTransferPolicy, WebauthnSigner,
 };
 pub use error::SmartAccountError;
+pub use pause::{
+    PauseConfig, PauseRegistryClient, PauseRegistryError, PauseRegistryInterface, PauseScope,
+    PermissionedOp,
+};
 pub use plugin::{SmartAccountPlugin, SmartAccountPluginClient};

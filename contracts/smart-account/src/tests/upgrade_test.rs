@@ -8,6 +8,8 @@
 extern crate alloc;
 extern crate std;
 
+use pause_registry::PauseRegistry;
+use smart_account_interfaces::{PauseConfig, PauseRegistryClient, PauseScope};
 use soroban_sdk::auth::Context;
 use soroban_sdk::{
     auth::ContractContext,
@@ -66,14 +68,14 @@ mod v1 {
 }
 
 // Import v2 WASM — generates v2::WASM, v2::Client, and v2-era types (including MigrationData)
-mod v2 {
+pub(super) mod v2 {
     #![allow(unused)]
     use soroban_sdk::auth::Context;
     soroban_sdk::contractimport!(file = "testdata/smart_account_v2.wasm");
 }
 
 // Import v3 WASM — generates v3::WASM, v3::Client, and v3-era types
-mod v3 {
+pub(super) mod v3 {
     #![allow(unused)]
     soroban_sdk::contractimport!(file = "testdata/smart_account_v3.wasm");
 }
@@ -395,6 +397,7 @@ fn test_second_upgrade_rejected_while_migration_pending() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -422,6 +425,7 @@ fn test_upgrade_allowed_again_after_migration_completes() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
@@ -1341,7 +1345,11 @@ fn register_account_at_version(env: &Env, version: u32) -> Address {
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let contract_id = env.register(
         SmartAccount,
-        (vec![env, admin.into_signer(env)], Vec::<Address>::new(env)),
+        (
+            vec![env, admin.into_signer(env)],
+            Vec::<Address>::new(env),
+            None::<PauseConfig>,
+        ),
     );
     env.as_contract(&contract_id, || set_contract_version(env, version));
     contract_id
@@ -1358,7 +1366,7 @@ fn upgrade_and_migrate_natively(env: &Env, contract_id: &Address, data: Migratio
 }
 
 #[test]
-fn test_new_account_starts_at_version_3() {
+fn test_new_account_starts_at_version_4() {
     let env = Env::default();
     let admin = Ed25519TestSigner::generate(SignerRole::Admin);
     let contract_id = env.register(
@@ -1366,16 +1374,17 @@ fn test_new_account_starts_at_version_3() {
         (
             vec![&env, admin.into_signer(&env)],
             Vec::<Address>::new(&env),
+            None::<PauseConfig>,
         ),
     );
 
     let version = env.as_contract(&contract_id, || get_contract_version(&env));
 
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[test]
-fn test_migrate_v2_to_v3_completes_and_allows_next_upgrade() {
+fn test_migrate_v2_to_v3_lands_on_version_4_and_allows_next_upgrade() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = register_account_at_version(&env, 2);
@@ -1383,11 +1392,23 @@ fn test_migrate_v2_to_v3_completes_and_allows_next_upgrade() {
     upgrade_and_migrate_natively(&env, &contract_id, MigrationData::V2ToV3);
 
     let version = env.as_contract(&contract_id, || get_contract_version(&env));
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     let wasm_hash = upload_v2_wasm(&env);
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::upgrade(&env, wasm_hash);
     });
+}
+
+#[test]
+fn test_migrate_v3_to_v4_lands_on_version_4() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = register_account_at_version(&env, 3);
+
+    upgrade_and_migrate_natively(&env, &contract_id, MigrationData::V3ToV4);
+
+    let version = env.as_contract(&contract_id, || get_contract_version(&env));
+    assert_eq!(version, 4);
 }
 
 #[test]
@@ -1418,24 +1439,50 @@ fn test_migrate_v1_to_v2_on_v2_account_rejected() {
     );
 }
 
-#[test]
-fn test_migrate_v1_account_lands_on_version_3() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let (contract_id, keypair) = deploy_v1_with_ed25519_admin(&env);
-    let pk = BytesN::from_array(&env, &keypair.verifying_key().to_bytes());
-    v1::Client::new(&env, &contract_id).upgrade(&upload_v2_wasm(&env));
+fn migrate_v1_account(env: &Env) -> (Address, BytesN<32>) {
+    let (contract_id, keypair) = deploy_v1_with_ed25519_admin(env);
+    let pk = BytesN::from_array(env, &keypair.verifying_key().to_bytes());
+    v1::Client::new(env, &contract_id).upgrade(&upload_v2_wasm(env));
 
     env.as_contract(&contract_id, || {
         <SmartAccount as SmartAccountUpgradeableMigratable>::migrate(
-            &env,
+            env,
             MigrationData::V1ToV2(V1ToV2MigrationData {
-                signers_to_migrate: vec![&env, V1SignerKey::Ed25519(pk.clone())],
+                signers_to_migrate: vec![env, V1SignerKey::Ed25519(pk.clone())],
                 expected_signer_count: 1,
                 expected_admin_count: 1,
             }),
         );
     });
+    (contract_id, pk)
+}
+
+#[test]
+fn test_migrated_v1_account_links_to_the_pause_registry() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (contract_id, _) = migrate_v1_account(&env);
+    let registry = env.register(PauseRegistry, (Address::generate(&env),));
+    let config = PauseConfig {
+        registry: registry.clone(),
+        project_key_hash: BytesN::random(&env),
+    };
+
+    let linked = env.as_contract(&contract_id, || {
+        SmartAccount::set_pause_config(&env, config)
+    });
+    PauseRegistryClient::new(&env, &registry).pause(&PauseScope::Wallet(contract_id.clone()));
+
+    assert_eq!(linked, Ok(()));
+    let paused = env.as_contract(&contract_id, || SmartAccount::is_paused(&env));
+    assert_eq!(paused, Ok(true));
+}
+
+#[test]
+fn test_migrate_v1_account_lands_on_version_4() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (contract_id, pk) = migrate_v1_account(&env);
 
     let stored: Val = env.as_contract(&contract_id, || {
         env.storage()
@@ -1450,7 +1497,7 @@ fn test_migrate_v1_account_lands_on_version_3() {
             SmartAccount::get_signer(&env, SignerKey::Ed25519(pk)),
         )
     });
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     assert!(matches!(signer, Ok(Signer::Ed25519(_, SignerRole::Admin))));
 }
 
