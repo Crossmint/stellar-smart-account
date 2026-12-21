@@ -3,7 +3,7 @@ use soroban_sdk::symbol_short;
 pub const PLUGINS_KEY: soroban_sdk::Symbol = symbol_short!("plugins");
 pub const ADMIN_COUNT_KEY: soroban_sdk::Symbol = symbol_short!("admin_cnt");
 pub const CONTRACT_VERSION_KEY: soroban_sdk::Symbol = symbol_short!("version");
-pub const CURRENT_CONTRACT_VERSION: u32 = 3;
+pub const CURRENT_CONTRACT_VERSION: u32 = 4;
 
 pub const DAY_IN_LEDGERS: u32 = 17_280;
 pub const INSTANCE_TTL_THRESHOLD: u32 = 7 * DAY_IN_LEDGERS;
@@ -14,7 +14,9 @@ pub const MAX_PLUGINS: u32 = 10;
 pub const MAX_RESET_WINDOW_SECS: u64 = 5 * 365 * 86_400;
 pub const MAX_ALLOWED_RECIPIENTS: u32 = 50;
 pub const MAX_MULTISIG_MEMBERS: u32 = 20;
-pub const MAX_MULTISIG_KEY_BYTES: u32 = 4 * 2_592;
+pub const ML_DSA_65_PUBLIC_KEY_BYTES: u32 = 1_952;
+pub const ML_DSA_87_PUBLIC_KEY_BYTES: u32 = 2_592;
+pub const MAX_MULTISIG_KEY_BYTES: u32 = 4 * ML_DSA_87_PUBLIC_KEY_BYTES;
 
 pub const TOPIC_SIGNER: soroban_sdk::Symbol = symbol_short!("signer");
 pub const TOPIC_PLUGIN: soroban_sdk::Symbol = symbol_short!("plugin");

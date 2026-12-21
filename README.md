@@ -19,7 +19,7 @@ A comprehensive smart contract system for Stellar/Soroban that provides enterpri
 - **🤖 AI Agent Ready**: Built for both human users and automated systems
 - **⚡ Soroban Native**: Leverages Stellar's smart contract platform capabilities
 - **🔄 Upgradeable**: Built-in contract upgrade support with permission controls
-- **🔀 Versioned Migrations**: Built-in migration system. v1 accounts migrate with `V1ToV2`, and v2 accounts with `V2ToV3`, which only sets the version. Both end at version 3. Signers stored by an older version are converted when they are read
+- **🔀 Versioned Migrations**: Built-in migration system. v1 accounts migrate with `V1ToV2`, v2 accounts with `V2ToV3`, and v3 accounts with `V3ToV4`. `V2ToV3` and `V3ToV4` only set the version. All end at version 4. Signers stored by an older version are converted when they are read
 
 ## 🏗️ Architecture
 
@@ -95,11 +95,11 @@ cargo test
 | **Ed25519** | 32-byte public key | The public key |
 | **Secp256r1** | 65-byte uncompressed public key | The public key |
 | **WebAuthn** (passkey) | Credential ID and 65-byte secp256r1 public key | The credential ID |
-| **ML-DSA-65** (post-quantum) | 1952-byte public key | SHA-256 of the public key |
-| **ML-DSA-87** (post-quantum) | 2592-byte public key | SHA-256 of the public key |
+| **ML-DSA-65** (post-quantum) | SHA-256 of the 1952-byte public key | SHA-256 of the public key |
+| **ML-DSA-87** (post-quantum) | SHA-256 of the 2592-byte public key | SHA-256 of the public key |
 | **Multisig** | Members (any type above) and a threshold | The multisig ID |
 
-An ML-DSA signer signs the 32-byte authorization payload with pure ML-DSA (FIPS 204) and an empty context. Verification uses the `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions, which need protocol 30 or later. ML-DSA-65 (security category 3) costs less to store and to verify, and ML-DSA-87 (category 5) gives a larger security margin. To require a classic signature and a post-quantum signature together, put both keys in a multisig with a threshold of 2. One transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys, because the network limits contract events to 16,384 bytes per transaction. See [`contracts/smart-account/README.md`](contracts/smart-account/README.md#ml-dsa-signers) for details.
+An ML-DSA signer signs the 32-byte authorization payload with pure ML-DSA (FIPS 204) and an empty context. The account stores only the SHA-256 hash of the public key, and each proof carries the public key with the signature. Verification uses the `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions, which need protocol 30 or later. ML-DSA-65 (security category 3) costs less to verify and adds less to each transaction, and ML-DSA-87 (category 5) gives a larger security margin. To require a classic signature and a post-quantum signature together, put both keys in a multisig with a threshold of 2. See [`contracts/smart-account/README.md`](contracts/smart-account/README.md#ml-dsa-signers) for details.
 
 ### Signer Roles
 
@@ -180,7 +180,7 @@ For optimal performance and cost on Soroban, this project uses storage types del
 - Temporary storage: short TTL and cheaper rent; not used here for critical state
 
 Applied to the Smart Account:
-- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent
+- Signers (SignerKey -> StoredSigner::V4(Signer)): Persistent
 - Admin count (ADMIN_COUNT_KEY): Persistent
 - Plugins registry (PLUGINS_KEY): Instance (invoked on every __check_auth)
 - Migration flag (MIGRATING): Instance

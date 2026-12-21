@@ -5,7 +5,8 @@ use crate::auth::signers::SignatureVerifier;
 use crate::config::{
     ADMIN_COUNT_KEY, CONTRACT_VERSION_KEY, CURRENT_CONTRACT_VERSION, INSTANCE_EXTEND_TO,
     INSTANCE_TTL_THRESHOLD, MAX_MULTISIG_KEY_BYTES, MAX_MULTISIG_MEMBERS, MAX_PLUGINS,
-    PERSISTENT_EXTEND_TO, PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY,
+    ML_DSA_65_PUBLIC_KEY_BYTES, ML_DSA_87_PUBLIC_KEY_BYTES, PERSISTENT_EXTEND_TO,
+    PERSISTENT_TTL_THRESHOLD, PLUGINS_KEY,
 };
 use crate::error::Error;
 use crate::events::{
@@ -429,8 +430,8 @@ impl SmartAccount {
                     Some(signer.public_key.clone()),
                     signer.public_key.len().saturating_add(signer.key_id.len()),
                 ),
-                MultisigMember::MlDsa65(signer) => (None, signer.public_key.len()),
-                MultisigMember::MlDsa87(signer) => (None, signer.public_key.len()),
+                MultisigMember::MlDsa65(_) => (None, ML_DSA_65_PUBLIC_KEY_BYTES),
+                MultisigMember::MlDsa87(_) => (None, ML_DSA_87_PUBLIC_KEY_BYTES),
             };
             key_bytes = key_bytes.saturating_add(member_key_bytes);
             if key_bytes > MAX_MULTISIG_KEY_BYTES {

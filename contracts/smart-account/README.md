@@ -2,7 +2,7 @@
 
 To minimize per-call fees while keeping important state durable:
 - Plugins registry (PLUGINS_KEY): Instance storage. It is read on every call inside __check_auth, so bundling it with the contract entry avoids extra reads.
-- Signers (SignerKey -> StoredSigner::V3(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry without the `V3` tag was written by an older version. Each read decodes it with the older layout and converts it to a v3 `Signer`. A read does not write: the entry gets the tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept both layouts.
+- Signers (SignerKey -> StoredSigner::V4(Signer)): Persistent storage. Signers are long-lived and can be numerous; keeping them persistent avoids bloating the contract entry. An entry with the `V3` tag was written by v3.0.0, which stored the full ML-DSA public key. An entry without a tag was written by an older version. Each read decodes the entry with its layout and converts it to the current `Signer`. An ML-DSA signer or multisig member becomes the SHA-256 of its stored key. A read does not write: the entry gets the `V4` tag on its next write (`update_signer`). Tools that read signer ledger entries directly must unwrap the tag and must accept all three layouts.
 - Admin count (ADMIN_COUNT_KEY): Persistent storage.
 - Migration flag (MIGRATING): Instance storage.
 
@@ -270,8 +270,8 @@ pub enum Signer {
 
 pub struct Secp256r1Signer { pub public_key: BytesN<65> }
 pub struct WebauthnSigner  { pub key_id: Bytes, pub public_key: BytesN<65> }
-pub struct MlDsa65Signer   { pub public_key: BytesN<1952> }
-pub struct MlDsa87Signer   { pub public_key: BytesN<2592> }
+pub struct MlDsa65Signer   { pub public_key_hash: BytesN<32> } // SHA-256 of the 1952-byte public key
+pub struct MlDsa87Signer   { pub public_key_hash: BytesN<32> } // SHA-256 of the 2592-byte public key
 pub struct MultisigSigner  { pub id: BytesN<32>, pub members: Vec<MultisigMember>, pub threshold: u32 }
 
 pub enum MultisigMember {
@@ -287,12 +287,15 @@ pub enum SignerProof {
     Secp256r1(BytesN<64>),
     Webauthn(WebauthnSignature),
     Multisig(Map<SignerKey, SignerProof>),
-    MlDsa65(BytesN<3309>),
-    MlDsa87(BytesN<4627>),
+    MlDsa65(MlDsa65Proof),
+    MlDsa87(MlDsa87Proof),
 }
+
+pub struct MlDsa65Proof { pub public_key: BytesN<1952>, pub signature: BytesN<3309> }
+pub struct MlDsa87Proof { pub public_key: BytesN<2592>, pub signature: BytesN<4627> }
 ```
 
-A multisig has at most 20 members and at most 10,368 bytes of member public keys and WebAuthn `key_id` values (5 ML-DSA-65 keys or 4 ML-DSA-87 keys). With 4 ML-DSA-87 keys, the `signer added` event fits 2 policies with 50 recipients (15,868 of 16,384 bytes) and does not fit 3.
+A multisig has at most 20 members and at most 10,368 bytes of member public keys and WebAuthn `key_id` values. An ML-DSA member counts as its full public key (1952 or 2592 bytes), although the account stores only the hash, because each proof carries the key. This allows at most 5 ML-DSA-65 members or 4 ML-DSA-87 members. The largest ML-DSA proof within these limits, from 3 ML-DSA-87, 1 ML-DSA-65 and 16 Ed25519 members that all sign, makes a 30,552-byte authorization entry. That is 23% of the 132,096-byte transaction limit. With a WebAuthn `key_id` at the bound, the `signer added` event fits 2 policies with 50 recipients (15,788 of 16,384 bytes) and does not fit 3.
 `update_signer` checks the whole new signer. A stored signer that is above a limit can be updated only to a value within the limits. The limits do not apply to `revoke_signer`.
 A multisig cannot use one P-256 public key for two members, across `Secp256r1` and `Webauthn` members.
 
@@ -305,13 +308,14 @@ ML-DSA (FIPS 204) is a post-quantum signature scheme. The contract supports two 
 | ML-DSA-65 | 3 | 1952 bytes | 3309 bytes |
 | ML-DSA-87 | 5 | 2592 bytes | 4627 bytes |
 
-ML-DSA-65 costs less to store and to verify. ML-DSA-87 gives a larger security margin. The `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions verify them, so the contract needs protocol 30 or later. A proof for one parameter set does not verify for a signer of the other.
+ML-DSA-65 costs less to verify and adds less to each transaction. ML-DSA-87 gives a larger security margin. The `verify_sig_ml_dsa_65` and `verify_sig_ml_dsa_87` host functions verify them, so the contract needs protocol 30 or later. A proof for one parameter set does not verify for a signer of the other.
 
-- **Signer key:** SHA-256 of the public key, as `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. Clients compute this value to build proofs and to revoke the signer.
+- **Signer key:** SHA-256 of the public key, as `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. The account stores only this hash, so signer events and `get_signer` do not return the public key. Clients compute the hash to register the signer, to build proofs and to revoke the signer.
+- **Proof:** `MlDsa65Proof` or `MlDsa87Proof` carries the public key and the signature. Verification rejects the proof with `InvalidPublicKey` when the SHA-256 of its public key is not the signer key. The key makes an ML-DSA-65 authorization entry about 5.6 KB and an ML-DSA-87 entry about 7.6 KB.
 - **Signed message:** the 32-byte authorization payload, signed with pure ML-DSA and an empty context.
-- **Key generation:** generate keys with the FIPS 204 key generation algorithm. `add_signer` and `update_signer` reject a public key with `InvalidPublicKey` when more than one eighth of its `t1` coefficients are within 16 of 0, 511.5 or 1023. Keys from FIPS 204 key generation pass this check.
+- **Key generation:** generate keys with the FIPS 204 key generation algorithm. Verification rejects a proof with `InvalidPublicKey` when more than one eighth of the `t1` coefficients of its public key are within 16 of 0, 511.5 or 1023. `add_signer` and `update_signer` receive only the hash and cannot check the key. Keys from FIPS 204 key generation pass this check.
 - **Hybrid accounts:** top-level signers are alternatives. To require a classic signature and an ML-DSA signature together, put both keys in a multisig with a threshold of 2.
-- **Keys per transaction:** each `signer added` event contains the full public key. The network limits contract events to 16,384 bytes per transaction, so one transaction can add at most 7 ML-DSA-65 keys or 5 ML-DSA-87 keys as top-level signers.
+- **Accounts from v3.0.0:** v3.0.0 stored the full public key. After the upgrade, such a signer reads as the hash of that key and keeps working with the new proof. Until `update_signer` rewrites the entry, it keeps its v3.0.0 size, and each authorization uses about 0.48M (ML-DSA-65) or 0.62M (ML-DSA-87) more instructions than under v3.0.0. After the rewrite, the increase is 0.37M or 0.48M.
 - **External policies:** an external policy receives the `SignerKey`. A policy contract built against interfaces from before v3 cannot decode `SignerKey::MlDsa65` or `SignerKey::MlDsa87`. Rebuild the policy against the v3 interfaces before you attach it to an ML-DSA signer.
 
 ### Adding New Signer Types
@@ -571,8 +575,8 @@ Where:
 | **Storage Operations** | O(n) | Signer existence checks and retrieval |
 | **Ed25519 Signatures** | O(1) | Baseline cost (1x) |
 | **Secp256r1 Signatures** | O(1) | ~3x cost vs Ed25519 (includes SHA256 operations) |
-| **ML-DSA-65 Signatures** | O(1) | ~3x CPU cost vs Ed25519; the 3309-byte signature and 1952-byte key also increase transaction size and storage |
-| **ML-DSA-87 Signatures** | O(1) | ~5x CPU cost vs Ed25519; the 4627-byte signature and 2592-byte key also increase transaction size and storage |
+| **ML-DSA-65 Signatures** | O(1) | ~2.4x CPU cost vs Ed25519; each proof carries the 1952-byte key and the 3309-byte signature |
+| **ML-DSA-87 Signatures** | O(1) | ~3.4x CPU cost vs Ed25519; each proof carries the 2592-byte key and the 4627-byte signature |
 | **Admin Role** | O(1) | Constant time authorization |
 | **Standard Role** | O(m) | Address comparison per context |
 | **Standard Role with Policies** | O(p × m) | Policy evaluation per context |
@@ -615,7 +619,7 @@ Key characteristics of Soroban contract upgrades:
 - **Contract address remains unchanged** - No proxy contracts needed
 - **State preservation** - Contract storage persists across upgrades
 - **Atomic operation** - Upgrade succeeds or fails completely
-- **Migration** - After `upgrade`, call `migrate`. A v2 account passes `MigrationData::V2ToV3`. It sets the version to 3 and changes no signer data, and it is rejected on a version 3 account. Signers that v2 stored are converted on each read: a `TokenTransferPolicy` without a limit becomes `SpendingLimit::Unlimited`, one without an allowlist becomes `AllowedRecipients::Any`, and spent amounts are kept. A v2.0.0 `ExternalValidatorPolicy` is read as `SignerPolicy::ExternalPolicy` with the same address. Such a signer can be revoked and updated. Authorization through a policy contract that has the pre-v3 interface fails closed, until `update_signer` replaces the policy
+- **Migration** - After `upgrade`, call `migrate` with the step for the stored version: `MigrationData::V2ToV3` on a version 2 account, `MigrationData::V3ToV4` on a version 3 account. Each sets the version to 4 and changes no signer data, and `migrate` rejects any other step with `MigrationVersionMismatch`. Signers that v2 stored are converted on each read: a `TokenTransferPolicy` without a limit becomes `SpendingLimit::Unlimited`, one without an allowlist becomes `AllowedRecipients::Any`, and spent amounts are kept. A v2.0.0 `ExternalValidatorPolicy` is read as `SignerPolicy::ExternalPolicy` with the same address. Such a signer can be revoked and updated. Authorization through a policy contract that has the pre-v3 interface fails closed, until `update_signer` replaces the policy
 - **Event emission** - System events track old and new WASM references
 
 ### Permission Requirements
@@ -683,8 +687,9 @@ sequenceDiagram
 5. **Rollback Capability**: An Admin can call `upgrade()` with a previous WASM hash, with these limits:
    - `upgrade()` fails with `MigrationAlreadyPending` while a migration is pending. Complete the pending migration with `migrate()` first.
    - ML-DSA signers cannot authenticate under a WASM that predates them. A multisig with an ML-DSA member can authenticate there only with members stored before its first ML-DSA member.
+   - A rollback from version 4 to v3.0.0 is not supported. v3.0.0 cannot read a `V4` entry, so a signer that version 4 added or updated cannot authorize there.
    - Under a WASM that knows only `ExternalValidatorPolicy` (v2.0.0), Standard signers with an `ExternalPolicy` entry cannot be revoked or updated. They fail authorization whenever that entry is evaluated.
-   - A rollback to a WASM that has the pending-migration guard but does not accept stored version 3 in `migrate()` is permanent.
+   - A rollback to a WASM that has the pending-migration guard but does not accept the stored version in `migrate()` is permanent. This includes every rollback from version 4 to v3.0.0: v3.0.0 completes a migration only at stored version 3, so each later `upgrade()` fails with `MigrationAlreadyPending`.
    - A rollback to a WASM without that guard (such as v2.0.0) is recoverable only while the account keeps at least one Admin that can still authenticate under that WASM.
 
 ### Integration with Factory Contract
